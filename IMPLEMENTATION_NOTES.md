@@ -186,3 +186,29 @@ replay summaries identify version 1.2.0 and the then-current 8A commit.
   so this is not a full-suite result. No runtime directories were created
   during collection or execution in the checkout. The apply script requires
   a successful full pytest run using the project's own virtual environment.
+
+## Patch 9B – fail-closed local startup
+
+- 9A was applied, tested successfully in the project virtual environment
+  (reported by the maintainer) and pushed as commit e78f822 before 9B.
+- The tracked PowerShell startup template now uses fast-forward-only Git
+  pull and an explicit, checked native-command invocation for pull, venv
+  creation, pip upgrade, requirements installation, full pytest and Uvicorn.
+  Any failed step stops the subsequent steps. A finally block restores the
+  caller's working directory; no shell activation or deactivation is needed.
+- The same configured venv's Python runs pip, pytest and Uvicorn; there is
+  no separate Uvicorn upgrade. The app target, configured port and local
+  binding are preserved. No local configuration file is overwritten.
+  README describes how to migrate an existing ignored local startup script.
+- The release automation tests check command order, the native exit-code
+  guard and preserved settings on all platforms. On Windows, an isolated
+  local Git remote/checkout, test-only venv and stub Python modules exercise
+  actual PowerShell success, fast-forward and divergent/missing-remote
+  failures, venv/pip/test/Uvicorn failures and working-directory restoration.
+  No real installation, model call, deployment or server start occurs.
+- Local verification: 319 unittest cases passed; the Windows-native
+  execution test was skipped because PowerShell is unavailable in the
+  sandbox. The same offline dependency substitution as 9A was used. Full
+  pytest and the new Windows execution test must be verified in the project
+  virtual environment before 9C. VERSION remains 1.2.1; deployment and
+  application code are unchanged.

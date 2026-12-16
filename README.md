@@ -367,12 +367,40 @@ JBGLangImprover/
 
 ## Running locally
 
+### Windows PowerShell (recommended)
+
+The tracked `start_local_service_template.ps1` is the template for the
+local, ignored `start_local_service.ps1`. On first use, copy the template
+to that local filename and edit the CONFIG block. For an existing local
+script, **do not overwrite it with the unconfigured template**: back up the
+local script outside the repository, preserve its own `$TempDir`, `$DevRoot`, `$BasePython`,
+`$VenvName` (or custom `$VenvDir`), and port, then create a configured copy of the new template and use it to
+replace the local script. Keep `$Py` pointing to that venv's
+`Scripts/python.exe`, `$VenvRequirements` pointing to the requirements
+file and `$App = 'app.main:app'`. The old pip/Uvicorn/activate/deactivate
+variables are no longer used. Keep any local configuration out of Git.
+
+Run the configured local script as usual. It pulls the current branch with
+`git pull --ff-only`, creates the configured venv if needed, installs
+dependencies from `requirements.txt`, and runs the full isolated
+`python -m pytest -q` suite. Only after every step succeeds does it start
+Uvicorn with the same venv's Python, bound to 127.0.0.1 and the configured
+port (8060 in the template). A failed command stops startup and restores
+the caller's working directory; fix the reported error before retrying.
+The script does not change the active shell venv, switch branches, force
+a merge or independently upgrade Uvicorn.
+
+For a manual start from an already updated checkout (Bash, with the
+project venv activated), keep the same test gate:
+
 ```bash
-pip install -r requirements.txt
-uvicorn app.main:app --reload
+python -m pip install -r requirements.txt &&
+python -m pytest -q &&
+python -m uvicorn app.main:app --reload --host 127.0.0.1 --port 8060
 ```
 
-Then open `http://127.0.0.1:8000`, upload a Word document, enter an OpenAI API key and choose a model.
+Then open `http://127.0.0.1:8060` (or your configured port), upload a
+Word document, enter an OpenAI API key and choose a model.
 
 ## Tests
 
