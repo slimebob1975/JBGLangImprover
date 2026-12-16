@@ -4,6 +4,11 @@ from typing import Optional, Literal
 from lxml import etree
 
 try:
+    from app.src.JBGProposalDiagnostics import ProposalFailure
+except ModuleNotFoundError:
+    from JBGProposalDiagnostics import ProposalFailure
+
+try:
     from app.src.JBGTextAnchors import verify_plan_prefix
 except ModuleNotFoundError:
     from JBGTextAnchors import verify_plan_prefix
@@ -114,7 +119,7 @@ class DocumentPartAdapter:
             paragraph = self._find_textbox_paragraph(plan)
             return self._build_paragraph_model(paragraph, target_path=f"element:{target.element_id}")
 
-        raise ValueError(
+        raise ProposalFailure("unsupported_element_type",
             f"DocumentPartAdapter does not support element_type={target.element_type}"
         )
 
@@ -136,7 +141,7 @@ class DocumentPartAdapter:
                 overlapping_nodes.append(node)
 
         if not overlapping_nodes:
-            raise ValueError(
+            raise ProposalFailure("no_overlapping_text_nodes",
                 f"No overlapping text nodes found for anchor in {plan.target.element_id}"
             )
 
@@ -188,11 +193,11 @@ class DocumentPartAdapter:
         try:
             index = int(element_id.split("_")[1])
         except Exception as ex:
-            raise ValueError(f"Invalid paragraph element_id: {element_id}") from ex
+            raise ProposalFailure("invalid_element_id", f"Invalid paragraph element_id: {element_id}") from ex
 
         paragraphs = self.root.xpath("//w:body/w:p", namespaces=NSMAP)
         if index < 1 or index > len(paragraphs):
-            raise ValueError(f"Paragraph index out of range: {index}")
+            raise ProposalFailure("paragraph_not_found", f"Paragraph index out of range: {index}")
 
         return paragraphs[index - 1]
 
@@ -204,7 +209,7 @@ class DocumentPartAdapter:
         element_id = plan.target.element_id or ""
         parts = element_id.split("_")
         if len(parts) not in {5, 6} or parts[0] != "table" or parts[2] != "cell":
-            raise ValueError(f"Invalid table_cell element_id: {element_id}")
+            raise ProposalFailure("invalid_element_id", f"Invalid table_cell element_id: {element_id}")
 
         try:
             table_index = int(parts[1])
@@ -213,32 +218,32 @@ class DocumentPartAdapter:
             paragraph_index = 1
             if len(parts) == 6:
                 if not parts[5].startswith("p"):
-                    raise ValueError(f"Invalid table paragraph index in {element_id}")
+                    raise ProposalFailure("invalid_element_id", f"Invalid table paragraph index in {element_id}")
                 paragraph_index = int(parts[5][1:])
         except Exception as ex:
-            raise ValueError(f"Invalid table indices in {element_id}") from ex
+            raise ProposalFailure("invalid_element_id", f"Invalid table indices in {element_id}") from ex
 
         tables = self.root.xpath("//w:body/w:tbl", namespaces=NSMAP)
         if table_index < 1 or table_index > len(tables):
-            raise ValueError(f"Table index out of range: {table_index}")
+            raise ProposalFailure("table_not_found", f"Table index out of range: {table_index}")
 
         table = tables[table_index - 1]
         rows = table.findall(f"{{{W_NS}}}tr")
         if row_index < 1 or row_index > len(rows):
-            raise ValueError(f"Row index out of range: {row_index}")
+            raise ProposalFailure("row_not_found", f"Row index out of range: {row_index}")
 
         row = rows[row_index - 1]
         cells = row.findall(f"{{{W_NS}}}tc")
         if col_index < 1 or col_index > len(cells):
-            raise ValueError(f"Column index out of range: {col_index}")
+            raise ProposalFailure("cell_not_found", f"Column index out of range: {col_index}")
 
         cell = cells[col_index - 1]
         paragraphs = cell.findall(f"./{{{W_NS}}}p")
         if not paragraphs:
-            raise ValueError(f"No paragraph found in table cell {element_id}")
+            raise ProposalFailure("table_paragraph_not_found", f"No paragraph found in table cell {element_id}")
 
         if paragraph_index < 1 or paragraph_index > len(paragraphs):
-            raise ValueError(
+            raise ProposalFailure("table_paragraph_not_found",
                 f"Table paragraph index out of range: {paragraph_index} in {element_id}"
             )
 
@@ -256,37 +261,37 @@ class DocumentPartAdapter:
         element_id = plan.target.element_id or ""
         parts = element_id.split("_")
         if len(parts) not in {2, 3} or parts[0] != "textbox":
-            raise ValueError(f"Invalid textbox element_id: {element_id}")
+            raise ProposalFailure("invalid_element_id", f"Invalid textbox element_id: {element_id}")
 
         try:
             textbox_index = int(parts[1])
             paragraph_index = 1
             if len(parts) == 3:
                 if not parts[2].startswith("p"):
-                    raise ValueError(f"Invalid textbox paragraph index in {element_id}")
+                    raise ProposalFailure("invalid_element_id", f"Invalid textbox paragraph index in {element_id}")
                 paragraph_index = int(parts[2][1:])
         except Exception as ex:
-            raise ValueError(f"Invalid textbox element_id: {element_id}") from ex
+            raise ProposalFailure("invalid_element_id", f"Invalid textbox element_id: {element_id}") from ex
 
         drawings = self.root.xpath(
             "//w:body/w:p//w:drawing[.//w:txbxContent]",
             namespaces=NSMAP,
         )
         if textbox_index < 1 or textbox_index > len(drawings):
-            raise ValueError(f"Textbox index out of range: {textbox_index}")
+            raise ProposalFailure("textbox_not_found", f"Textbox index out of range: {textbox_index}")
 
         drawing = drawings[textbox_index - 1]
         txbx_contents = drawing.xpath(".//w:txbxContent", namespaces=NSMAP)
         if not txbx_contents:
-            raise ValueError(f"No textbox content found for {element_id}")
+            raise ProposalFailure("textbox_content_not_found", f"No textbox content found for {element_id}")
 
         txbx = txbx_contents[0]
         paragraphs = txbx.findall(f".//{{{W_NS}}}p")
         if not paragraphs:
-            raise ValueError(f"No paragraph found in textbox {element_id}")
+            raise ProposalFailure("textbox_paragraph_not_found", f"No paragraph found in textbox {element_id}")
 
         if paragraph_index < 1 or paragraph_index > len(paragraphs):
-            raise ValueError(
+            raise ProposalFailure("textbox_paragraph_not_found",
                 f"Textbox paragraph index out of range: {paragraph_index} in {element_id}"
             )
 

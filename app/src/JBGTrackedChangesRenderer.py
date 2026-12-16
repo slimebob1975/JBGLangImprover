@@ -9,6 +9,11 @@ from typing import Optional
 from lxml import etree
 
 try:
+    from app.src.JBGProposalDiagnostics import ProposalFailure, failure_reason, unsafe_span_elements
+except ModuleNotFoundError:
+    from JBGProposalDiagnostics import ProposalFailure, failure_reason, unsafe_span_elements
+
+try:
     from app.src.JBGDocxPackage import W_NS, DocxPackage
     from app.src.JBGDataRetention import loggable_text
     from app.src.JBGRunEditing import SpanSegment, append_visible_text, plan_span_edit, replace_runs, split_at_unchanged_hard_hyphens
@@ -57,6 +62,8 @@ class RenderResult:
     anchor_end_revision_id: Optional[str] = None
     word_level_status: Optional[str] = None
     word_level_fallback_reason: Optional[str] = None
+    reason_code: Optional[str] = None
+    unsafe_span_elements: tuple[str, ...] = ()
 
 
 class TrackedChangesRenderer:
@@ -94,6 +101,7 @@ class TrackedChangesRenderer:
                 return RenderResult(
                     plan=plan,
                     applied=False,
+                    reason_code="unsupported_element_type",
                     message=(
                         "TrackedChangesRenderer v6 supports only "
                         f"{sorted(self.SUPPORTED_ELEMENT_TYPES)}, got {plan.target.element_type}"
@@ -105,6 +113,7 @@ class TrackedChangesRenderer:
                     return RenderResult(
                         plan=plan,
                         applied=False,
+                        reason_code="unexpected_part_name",
                         message=(
                             "TrackedChangesRenderer v6 expected word/document.xml for "
                             f"{plan.target.element_type}, got {plan.target.part_name}"
@@ -148,6 +157,7 @@ class TrackedChangesRenderer:
                     return RenderResult(
                         plan=plan,
                         applied=False,
+                        reason_code="unexpected_part_name",
                         message=(
                             "TrackedChangesRenderer v6 expected word/footnotes.xml for "
                             f"{plan.target.element_type}, got {plan.target.part_name}"
@@ -158,6 +168,7 @@ class TrackedChangesRenderer:
                     return RenderResult(
                         plan=plan,
                         applied=False,
+                        reason_code="footnotes_part_missing",
                         message="Document has no footnotes.xml part",
                     )
 
@@ -177,10 +188,18 @@ class TrackedChangesRenderer:
                     anchor_end_revision_id=anchor_info.get("anchor_end_revision_id"),
                 )
 
-            return RenderResult(plan=plan, applied=False, message="Unsupported element type")
+            return RenderResult(plan=plan, applied=False, message="Unsupported element type",
+                                reason_code="unsupported_element_type")
 
         except Exception as ex:
-            return RenderResult(plan=plan, applied=False, message=str(ex))
+            return RenderResult(
+                plan=plan, applied=False, message=str(ex),
+                reason_code=failure_reason(
+                    ex, "missing_xml_part" if isinstance(ex, FileNotFoundError)
+                    else "unexpected_render_error",
+                ),
+                unsafe_span_elements=unsafe_span_elements(ex),
+            )
 
     def apply_plans(self, plans: list[ChangePlan]) -> list[RenderResult]:
         results = []
@@ -193,6 +212,7 @@ class TrackedChangesRenderer:
                 results.append(RenderResult(
                     plan=plan,
                     applied=False,
+                    reason_code="unsupported_element_type",
                     message=(
                         "TrackedChangesRenderer v6 supports only "
                         f"{sorted(self.SUPPORTED_ELEMENT_TYPES)}, got {plan.target.element_type}"
@@ -215,6 +235,7 @@ class TrackedChangesRenderer:
                     results.append(RenderResult(
                         plan=plan,
                         applied=False,
+                        reason_code="overlapping_change_conflict",
                         message="Skipped due to overlapping_change_conflict",
                     ))
                 else:
@@ -370,7 +391,7 @@ class TrackedChangesRenderer:
 
     def _apply_footnote_plan(self, plan: ChangePlan) -> dict:
         if self.footnotes_adapter is None:
-            raise ValueError("Document has no footnotes.xml part")
+            raise ProposalFailure("footnotes_part_missing", "Document has no footnotes.xml part")
 
         model = self.footnotes_adapter.get_footnote_model_for_plan(plan)
         paragraph_models = self._build_footnote_paragraph_models(model)
@@ -384,7 +405,7 @@ class TrackedChangesRenderer:
         )
 
         if not overlapping_nodes:
-            raise ValueError("No overlapping footnote text nodes found for editable footnote paragraph")
+            raise ProposalFailure("no_overlapping_footnote_nodes", "No overlapping footnote text nodes found for editable footnote paragraph")
 
         return self._apply_tracked_change_to_paragraph_element(
             paragraph=pm["paragraph"],
@@ -414,7 +435,7 @@ class TrackedChangesRenderer:
     ) -> dict:
         matched = visible_text[anchor_start:anchor_end]
         if matched != old_text:
-            raise ValueError(
+            raise ProposalFailure("anchor_text_mismatch",
                 f"Anchor text mismatch. Expected old_text={loggable_text(old_text)}, found={loggable_text(matched)}"
             )
 
@@ -422,7 +443,7 @@ class TrackedChangesRenderer:
         last_node = overlapping_nodes[-1]
 
         if first_node.run_element is None or last_node.run_element is None:
-            raise ValueError("Anchor overlaps node(s) without run_element")
+            raise ProposalFailure("run_element_missing", "Anchor overlaps node(s) without run_element")
 
         return self._rewrite_span(
             paragraph=paragraph,
@@ -529,7 +550,7 @@ class TrackedChangesRenderer:
         """
         plan = plan_span_edit(paragraph, first_node, last_node, anchor_start, anchor_end, new_text)
         if plan.actual_old != old_text:
-            raise ValueError(
+            raise ProposalFailure("span_text_mismatch",
                 f"Span text mismatch. Expected {loggable_text(old_text)}, got {loggable_text(plan.actual_old)}"
             )
 
@@ -557,7 +578,8 @@ class TrackedChangesRenderer:
                     plan.segments = split
                     unsafe = self._unsafe_span_run_elements(plan.segments)
             if unsafe:
-                raise ValueError("unsafe_span_run_content:" + ",".join(unsafe))
+                raise ProposalFailure("unsafe_span_run_content",
+                                      "unsafe_span_run_content:" + ",".join(unsafe), unsafe)
 
         # The original span renderer remains the only fallback. Try a second,
         # strictly lossless diff only when the planner's normalized diff cannot
@@ -693,7 +715,7 @@ class TrackedChangesRenderer:
                 last_anchor = current_anchor
 
         if anchor is None:
-            raise ValueError("No revision produced by span replacement")
+            raise ProposalFailure("no_revision_produced", "No revision produced by span replacement")
         anchor_element, anchor_kind = anchor
         result = {
             "anchor_kind": anchor_kind,

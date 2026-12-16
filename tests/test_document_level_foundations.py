@@ -182,6 +182,13 @@ class EndToEndRunSummaryTests(unittest.TestCase):
 
         counts = summary["local_suggestions"]
         self.assertEqual((counts["raw"], counts["accepted"], counts["applied"]), (1, 1, 1))
+        self.assertEqual(counts["planning_skipped"], 0)
+        outcome = summary["proposal_outcomes"][0]
+        self.assertEqual((outcome["proposal_index"], outcome["element_id"]), (1, "paragraph_2"))
+        self.assertEqual((outcome["planning_status"], outcome["rendering_status"]),
+                         ("planned", "applied"))
+        accepted = json.loads(Path(improver.suggestions_json).read_text(encoding="utf-8"))
+        self.assertEqual(outcome["element_id"], accepted[outcome["proposal_index"] - 1]["element_id"])
 
         readability = summary["readability"]
         self.assertEqual(readability["before"]["words"], 7)

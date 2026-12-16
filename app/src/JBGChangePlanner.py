@@ -4,9 +4,11 @@ from typing import Optional, Literal
 try:
     from app.src.JBGLangImprovSuggestorAI import SuggestedChange
     from app.src.JBGTextAnchors import locate_span
+    from app.src.JBGProposalDiagnostics import ProposalFailure, failure_reason, log_skipped_proposal
 except ModuleNotFoundError:
     from JBGLangImprovSuggestorAI import SuggestedChange
     from JBGTextAnchors import locate_span
+    from JBGProposalDiagnostics import ProposalFailure, failure_reason, log_skipped_proposal
 
 
 # ============================================================================
@@ -47,6 +49,7 @@ class ChangePlan:
     diff_segments: list[DiffSegment] = field(default_factory=list)
     contains_special_tokens: bool = False
     notes: list[str] = field(default_factory=list)
+    proposal_index: Optional[int] = None  # one-based index in accepted suggestions
 
 
 # ============================================================================
@@ -81,23 +84,56 @@ class ChangePlanner:
         self.structure = structure
         self.diff_engine = diff_engine
         self.logger = logger
+        self.proposal_outcomes: list[dict] = []
 
     def build_plans(self, suggestions: list[SuggestedChange]) -> list[ChangePlan]:
         plans: list[ChangePlan] = []
 
-        for suggestion in suggestions:
+        # Register every accepted proposal before planning, including those
+        # that never produce a plan. The order matches _suggestions.json.
+        self.proposal_outcomes[:] = [
+            self._new_outcome(index, suggestion)
+            for index, suggestion in enumerate(suggestions, start=1)
+        ]
+        for suggestion, outcome in zip(suggestions, self.proposal_outcomes):
             try:
                 plan = self._build_single_plan(suggestion)
             except ValueError as ex:
-                self.logger.warning(
-                    f"Skipping suggestion during planning: {self._label(suggestion)} - {ex}"
+                outcome["planning_status"] = "skipped"
+                outcome["planning_reason"] = failure_reason(ex, "unexpected_planning_error")
+                outcome["rendering_reason"] = "planning_skipped"
+                log_skipped_proposal(
+                    self.logger, outcome["proposal_index"], outcome["element_type"],
+                    outcome["element_id"], "planning", outcome["planning_reason"],
+                    footnote_id=outcome["footnote_id"],
                 )
                 continue
 
+            plan.proposal_index = outcome["proposal_index"]
+            outcome["planning_status"] = "planned"
+            outcome["planning_reason"] = None
+            outcome["rendering_status"] = "not_completed"
+            outcome["rendering_reason"] = "rendering_not_completed"
             plans.append(plan)
 
         self._annotate_conflicts(plans)
         return plans
+
+    def _new_outcome(self, index: int, suggestion: SuggestedChange) -> dict:
+        element = self._get_docx_element(suggestion.element_id)
+        # Only record identifiers from the document structure, not arbitrary
+        # strings provided by the model. The index identifies unknown targets.
+        element_type = element.get("type") if element else None
+        return {
+            "proposal_index": index,
+            "element_id": element.get("element_id") if element else None,
+            "element_type": element_type if element_type in self.DOCX_PART_MAP else None,
+            "footnote_id": element.get("footnote_id") if element_type == "footnote" else None,
+            "planning_status": "not_completed",
+            "planning_reason": "planning_not_completed",
+            "rendering_status": "not_attempted",
+            "rendering_reason": "planning_not_completed",
+        }
 
     def _build_single_plan(self, suggestion: SuggestedChange) -> ChangePlan:
         return self._build_docx_plan(suggestion)
@@ -108,10 +144,10 @@ class ChangePlanner:
 
     def _build_docx_plan(self, suggestion: SuggestedChange) -> ChangePlan:
         if not suggestion.safe_to_apply or suggestion.match_status == "rejected":
-            raise ValueError("Suggestion marked unsafe or rejected")
+            raise ProposalFailure("suggestion_unsafe", "Suggestion marked unsafe or rejected")
         element = self._get_docx_element(suggestion.element_id)
         if element is None:
-            raise ValueError(f"Unknown element_id: {suggestion.element_id}")
+            raise ProposalFailure("unknown_element_id", f"Unknown element_id: {suggestion.element_id}")
 
         source_text = element.get("text", "") or ""
 
@@ -172,7 +208,7 @@ class ChangePlanner:
     def _locate_anchor(self, source_text: str, old_text: str, match_status: str) -> TextAnchor:
         span = locate_span(old_text, source_text)
         if span is None:
-            raise ValueError("Ambiguous, partial or missing old_text anchor")
+            raise ProposalFailure("planning_anchor_unresolved", "Ambiguous, partial or missing old_text anchor")
         start, end = span
         matched = source_text[start:end]
         return TextAnchor(start=start, end=end, matched_text=matched,

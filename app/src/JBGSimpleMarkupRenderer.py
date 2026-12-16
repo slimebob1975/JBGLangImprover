@@ -4,6 +4,11 @@ from typing import Optional
 from lxml import etree
 
 try:
+    from app.src.JBGProposalDiagnostics import ProposalFailure, failure_reason, unsafe_span_elements
+except ModuleNotFoundError:
+    from JBGProposalDiagnostics import ProposalFailure, failure_reason, unsafe_span_elements
+
+try:
     from app.src.JBGDocxPackage import W_NS, DocxPackage
     from app.src.JBGDataRetention import loggable_text
     from app.src.JBGRunEditing import append_visible_text, plan_span_edit, replace_runs, split_at_unchanged_hard_hyphens
@@ -44,6 +49,8 @@ class RenderResult:
     anchor_part_name: Optional[str] = None
     anchor_kind: Optional[str] = None
     anchor_revision_id: Optional[str] = None
+    reason_code: Optional[str] = None
+    unsafe_span_elements: tuple[str, ...] = ()
 
 
 class SimpleMarkupRenderer:
@@ -92,6 +99,7 @@ class SimpleMarkupRenderer:
                 return RenderResult(
                     plan=plan,
                     applied=False,
+                    reason_code="unsupported_element_type",
                     message=(
                         "SimpleMarkupRenderer supports only "
                         f"{sorted(self.SUPPORTED_ELEMENT_TYPES)}, got {plan.target.element_type}"
@@ -103,6 +111,7 @@ class SimpleMarkupRenderer:
                     return RenderResult(
                         plan=plan,
                         applied=False,
+                        reason_code="unexpected_part_name",
                         message=(
                             "SimpleMarkupRenderer expected word/document.xml for "
                             f"{plan.target.element_type}, got {plan.target.part_name}"
@@ -123,6 +132,7 @@ class SimpleMarkupRenderer:
                     return RenderResult(
                         plan=plan,
                         applied=False,
+                        reason_code="unexpected_part_name",
                         message=(
                             "SimpleMarkupRenderer expected word/footnotes.xml for "
                             f"{plan.target.element_type}, got {plan.target.part_name}"
@@ -133,6 +143,7 @@ class SimpleMarkupRenderer:
                     return RenderResult(
                         plan=plan,
                         applied=False,
+                        reason_code="footnotes_part_missing",
                         message="Document has no footnotes.xml part",
                     )
 
@@ -140,10 +151,18 @@ class SimpleMarkupRenderer:
                 self.package.write_footnotes_tree(self.footnotes_adapter.tree)
                 return RenderResult(plan=plan, applied=True, message="Applied simple markup")
 
-            return RenderResult(plan=plan, applied=False, message="Unsupported element type")
+            return RenderResult(plan=plan, applied=False, message="Unsupported element type",
+                                reason_code="unsupported_element_type")
 
         except Exception as ex:
-            return RenderResult(plan=plan, applied=False, message=str(ex))
+            return RenderResult(
+                plan=plan, applied=False, message=str(ex),
+                reason_code=failure_reason(
+                    ex, "missing_xml_part" if isinstance(ex, FileNotFoundError)
+                    else "unexpected_render_error",
+                ),
+                unsafe_span_elements=unsafe_span_elements(ex),
+            )
 
     def apply_plans(self, plans: list[ChangePlan]) -> list[RenderResult]:
         results: list[RenderResult] = []
@@ -154,6 +173,7 @@ class SimpleMarkupRenderer:
                 results.append(RenderResult(
                     plan=plan,
                     applied=False,
+                    reason_code="unsupported_element_type",
                     message=(
                         "SimpleMarkupRenderer supports only "
                         f"{sorted(self.SUPPORTED_ELEMENT_TYPES)}, got {plan.target.element_type}"
@@ -176,6 +196,7 @@ class SimpleMarkupRenderer:
                     results.append(RenderResult(
                         plan=plan,
                         applied=False,
+                        reason_code="overlapping_change_conflict",
                         message="Skipped due to overlapping_change_conflict",
                     ))
                 else:
@@ -256,7 +277,7 @@ class SimpleMarkupRenderer:
 
     def _apply_footnote_plan(self, plan: ChangePlan) -> None:
         if self.footnotes_adapter is None:
-            raise ValueError("Document has no footnotes.xml part")
+            raise ProposalFailure("footnotes_part_missing", "Document has no footnotes.xml part")
 
         model = self.footnotes_adapter.get_footnote_model_for_plan(plan)
         paragraph_models = self._build_footnote_paragraph_models(model)
@@ -270,7 +291,7 @@ class SimpleMarkupRenderer:
         )
 
         if not overlapping_nodes:
-            raise ValueError("No overlapping footnote text nodes found for editable footnote paragraph")
+            raise ProposalFailure("no_overlapping_footnote_nodes", "No overlapping footnote text nodes found for editable footnote paragraph")
 
         self._apply_simple_change_to_paragraph_element(
             paragraph=pm["paragraph"],
@@ -298,7 +319,7 @@ class SimpleMarkupRenderer:
     ) -> None:
         matched = visible_text[anchor_start:anchor_end]
         if matched != old_text:
-            raise ValueError(
+            raise ProposalFailure("anchor_text_mismatch",
                 f"Anchor text mismatch. Expected old_text={loggable_text(old_text)}, found={loggable_text(matched)}"
             )
 
@@ -306,7 +327,7 @@ class SimpleMarkupRenderer:
         last_node = overlapping_nodes[-1]
 
         if first_node.run_element is None or last_node.run_element is None:
-            raise ValueError("Anchor overlaps node(s) without run_element")
+            raise ProposalFailure("run_element_missing", "Anchor overlaps node(s) without run_element")
 
         self._rewrite_span(
             paragraph=paragraph,
@@ -344,7 +365,7 @@ class SimpleMarkupRenderer:
         """
         plan = plan_span_edit(paragraph, first_node, last_node, anchor_start, anchor_end, new_text)
         if plan.actual_old != old_text:
-            raise ValueError(
+            raise ProposalFailure("span_text_mismatch",
                 f"Span text mismatch. Expected {loggable_text(old_text)}, got {loggable_text(plan.actual_old)}"
             )
 
@@ -352,7 +373,8 @@ class SimpleMarkupRenderer:
                for segment in plan.segments for run in segment.runs):
             split = split_at_unchanged_hard_hyphens(plan.segments[0]) if len(plan.segments) == 1 else None
             if split is None:
-                raise ValueError("unsafe_span_run_content:noBreakHyphen")
+                raise ProposalFailure("unsafe_span_run_content",
+                                      "unsafe_span_run_content:noBreakHyphen", ("noBreakHyphen",))
             plan.segments = split
 
         for segment in plan.segments:

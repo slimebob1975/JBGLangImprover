@@ -20,6 +20,12 @@ from typing import Optional
 
 from lxml import etree
 
+try:
+    from app.src.JBGProposalDiagnostics import ProposalFailure
+except ModuleNotFoundError:
+    from JBGProposalDiagnostics import ProposalFailure
+
+
 W_NS = "http://schemas.openxmlformats.org/wordprocessingml/2006/main"
 XML_NS = "http://www.w3.org/XML/1998/namespace"
 W = f"{{{W_NS}}}"
@@ -52,15 +58,15 @@ def local_offset_in_run(node, global_offset: int) -> int:
     """Styckets position -> position i textbitens hela synliga text."""
     run = node.run_element
     if run is None:
-        raise ValueError("Cannot calculate a local offset without run_element")
+        raise ProposalFailure("run_element_missing", "Cannot calculate a local offset without run_element")
     if global_offset < node.start or global_offset > node.end:
-        raise ValueError("Global offset is outside the boundary node")
+        raise ProposalFailure("run_offset_out_of_range", "Global offset is outside the boundary node")
     local_offset = 0
     for child in run:
         if child is node.element:
             return local_offset + (global_offset - node.start)
         local_offset += len(visible_text_from_run_child(child))
-    raise ValueError("Boundary node is not a child of its run")
+    raise ProposalFailure("run_boundary_node_missing", "Boundary node is not a child of its run")
 
 
 def append_visible_text(run: etree._Element, text: str, text_tag: str = "t") -> None:
@@ -173,22 +179,22 @@ def plan_span_edit(paragraph, first_node, last_node, anchor_start: int, anchor_e
     """
     first_run, last_run = first_node.run_element, last_node.run_element
     if first_run is None or last_run is None:
-        raise ValueError("Resolved text boundary node(s) without run_element")
+        raise ProposalFailure("run_element_missing", "Resolved text boundary node(s) without run_element")
 
     first_local = local_offset_in_run(first_node, anchor_start)
     last_local = local_offset_in_run(last_node, anchor_end)
     first_text, last_text = run_visible_text(first_run), run_visible_text(last_run)
     if not 0 <= first_local <= len(first_text):
-        raise ValueError("Invalid first_local_start")
+        raise ProposalFailure("run_offset_out_of_range", "Invalid first_local_start")
     if not 0 <= last_local <= len(last_text):
-        raise ValueError("Invalid last_local_end")
+        raise ProposalFailure("run_offset_out_of_range", "Invalid last_local_end")
 
     changed = [first_run] if first_run is last_run else runs_between(paragraph, first_run, last_run)
     if not changed:
-        raise ValueError("Could not resolve changed run span")
+        raise ProposalFailure("run_span_unresolved", "Could not resolve changed run span")
     unsupported = [r for r in changed if r.getparent().tag not in EDITABLE_CONTAINERS]
     if unsupported:
-        raise ValueError("Changed span contains runs in an unsupported container")
+        raise ProposalFailure("unsupported_run_container", "Changed span contains runs in an unsupported container")
 
     segments = []
     for runs in split_by_container(changed):

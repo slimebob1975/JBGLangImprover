@@ -3,6 +3,12 @@ import re
 import unicodedata
 
 
+try:
+    from app.src.JBGProposalDiagnostics import ProposalFailure
+except ModuleNotFoundError:
+    from JBGProposalDiagnostics import ProposalFailure
+
+
 def word_char(ch):
     return bool(ch) and (ch.isalnum() or ch in "_-\u2011" or unicodedata.category(ch).startswith("M"))
 
@@ -63,4 +69,4 @@ def verify_plan_prefix(plan, current_text):
     if (not 0 <= start < end <= len(plan.source_text)
             or plan.source_text[start:end] != plan.old_text
             or current_text[:end] != plan.source_text[:end]):
-        raise ValueError("Source anchor prefix mismatch; refusing to relocate")
+        raise ProposalFailure("anchor_prefix_mismatch", "Source anchor prefix mismatch; refusing to relocate")

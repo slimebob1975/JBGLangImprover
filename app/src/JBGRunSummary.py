@@ -20,6 +20,7 @@ class SuggestionCounts:
     applied: int = 0             # faktiskt renderade i dokumentet
     failed: int = 0              # planer som inte kunde renderas
     comments_applied: int = 0
+    planning_skipped: int = 0    # accepted proposals that could not become plans
 
 
 @dataclass
@@ -46,6 +47,7 @@ class RunSummary:
     usage: dict[str, Any] = field(default_factory=dict)
     readability: Optional[dict[str, Any]] = None
     word_level_diagnostics: Optional[dict[str, Any]] = None
+    proposal_outcomes: Optional[list[dict[str, Any]]] = None
     about_section: Optional[dict[str, Any]] = None
     # Global granskning: parts, raw, accepted, rejected, by_category, errors,
     # comments_applied. None när den globala granskningen inte kördes.

@@ -4,6 +4,11 @@ from typing import Optional, Literal
 from lxml import etree
 
 try:
+    from app.src.JBGProposalDiagnostics import ProposalFailure
+except ModuleNotFoundError:
+    from JBGProposalDiagnostics import ProposalFailure
+
+try:
     from app.src.JBGTextAnchors import verify_plan_prefix
 except ModuleNotFoundError:
     from JBGTextAnchors import verify_plan_prefix
@@ -93,17 +98,17 @@ class FootnotesPartAdapter:
 
     def get_footnote_model_for_plan(self, plan: ChangePlan) -> FootnoteModel:
         if plan.target.element_type != "footnote":
-            raise ValueError(
+            raise ProposalFailure("unsupported_element_type",
                 f"FootnotesPartAdapter requires element_type=footnote, got {plan.target.element_type}"
             )
 
         footnote_id = plan.target.footnote_id
         if not footnote_id:
-            raise ValueError("ChangePlan for footnote is missing footnote_id")
+            raise ProposalFailure("footnote_id_missing", "ChangePlan for footnote is missing footnote_id")
 
         footnote_element = self._find_footnote_by_id(footnote_id)
         if footnote_element is None:
-            raise ValueError(f"Footnote id={footnote_id} not found in footnotes.xml")
+            raise ProposalFailure("footnote_not_found", f"Footnote id={footnote_id} not found in footnotes.xml")
 
         return self._build_footnote_model(footnote_element, footnote_id)
 
@@ -127,7 +132,7 @@ class FootnotesPartAdapter:
         start, end = plan.anchor.start, plan.anchor.end
         covered = [(node, a, b) for node, a, b in source_nodes if a < end and start < b]
         if not covered:
-            raise ValueError("No source nodes for footnote anchor")
+            raise ProposalFailure("footnote_anchor_no_source_nodes", "No source nodes for footnote anchor")
         for pm in paragraph_models:
             editable = {node.element: node for node in pm["editable_nodes"] if node.kind == "text"}
             if any(node not in editable for node, _, _ in covered):
@@ -138,7 +143,7 @@ class FootnotesPartAdapter:
             local_end = editable[last].start + end - b
             if pm["editable_text"][local_start:local_end] == plan.old_text:
                 return pm, {"start": local_start, "end": local_end}
-        raise ValueError("Footnote anchor crosses unsupported content or paragraphs")
+        raise ProposalFailure("footnote_anchor_not_editable", "Footnote anchor crosses unsupported content or paragraphs")
 
     def locate_plan_nodes(self, plan: ChangePlan) -> dict:
         """
@@ -156,7 +161,7 @@ class FootnotesPartAdapter:
                 overlapping_nodes.append(node)
 
         if not overlapping_nodes:
-            raise ValueError(
+            raise ProposalFailure("no_overlapping_text_nodes",
                 f"No overlapping text nodes found for footnote anchor in footnote_id={model.footnote_id}"
             )
 

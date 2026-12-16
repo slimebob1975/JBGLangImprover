@@ -228,8 +228,58 @@ Each run writes, next to the uploaded file (see [Data handling and retention](#d
 | `<file>_suggestions.json` | the accepted local proposals |
 | `<file>_suggestion_filter_report.json` | post-validation proposals, acceptance decisions and quality warnings/errors (not the raw API response) |
 | `<file>_global_findings.json` | global findings, accepted and rejected (with reasons) |
-| `<file>_run_summary.json` | settings, level and profile, token usage per phase, proposal counts, assessments, quality guards, independent corrections, Word diagnostics, LIX, section and comment results |
+| `<file>_run_summary.json` | settings, level and profile, token usage per phase, proposal counts, assessments, quality guards, independent corrections, per-proposal planning/rendering outcomes, Word diagnostics, LIX, section and comment results |
 | `logs/<job_id>.log` | the session log, including every rejected proposal and its reason |
+
+---
+
+### Per-proposal planning and rendering diagnostics
+
+The run summary's `proposal_outcomes` array has one entry for each accepted
+local proposal, in the same order as `_suggestions.json`. Use the one-based
+`proposal_index` to distinguish several proposals targeting the same
+`element_id`; it identifies a proposal within this run, not across model runs.
+Each entry records the resolved source element (including `footnote_id` for
+a footnote), planning and rendering status, and machine-readable reasons.
+Unknown targets have no resolved element ID. For example:
+
+```json
+{
+  "proposal_index": 12,
+  "element_id": "footnote_3",
+  "element_type": "footnote",
+  "footnote_id": "7",
+  "planning_status": "planned",
+  "planning_reason": null,
+  "rendering_status": "skipped",
+  "rendering_reason": "footnote_anchor_not_editable"
+}
+```
+
+Typical reasons include `planning_anchor_unresolved`, `unknown_element_id`,
+`overlapping_change_conflict`, `anchor_prefix_mismatch`,
+`footnotes_part_missing`, `footnote_not_found`, `footnote_anchor_not_editable`
+(an anchor could not map to editable nodes in a single footnote paragraph)
+and `unsafe_span_run_content` (the row lists the affected OOXML tag names
+in `unsafe_span_elements`). Unexpected errors have a generic code rather
+than their potentially sensitive exception message. A successful tracked change
+also records its word-level status and fallback reason when available.
+
+For a completed run, `accepted = planned + planning_skipped` and
+`planned = applied + failed`; the existing `failed` count still means
+rendering failures only. Planning skips have `rendering_status: not_attempted`.
+If the pipeline aborts, an unfinished stage remains `not_completed`;
+`proposal_outcomes` is null if planning was never reached. Applied means
+the proposal was reported applied by the renderer; delivery of the DOCX
+still requires the run itself to succeed. Motivation comments are counted
+separately as before.
+
+The diagnostics do not change any selection, ordering, safety check or Word
+rendering rule and contain no old/new text or motivation. A skipped proposal
+is also logged with its index, resolved element ID, stage and reason, including
+the tag names for an unsafe span. Raw exception messages are not emitted by
+these per-proposal log entries. The summary follows the existing debug-data
+retention rules; no new output file or model call is needed.
 
 ---
 

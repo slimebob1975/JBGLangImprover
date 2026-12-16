@@ -4,6 +4,11 @@ from typing import Optional
 from lxml import etree
 
 try:
+    from app.src.JBGProposalDiagnostics import ProposalFailure
+except ModuleNotFoundError:
+    from JBGProposalDiagnostics import ProposalFailure
+
+try:
     from app.src.JBGTextAnchors import verify_plan_prefix
 except ModuleNotFoundError:
     from JBGTextAnchors import verify_plan_prefix
@@ -51,7 +56,7 @@ class HeaderFooterPartAdapter(DocumentPartAdapter):
 
     def get_paragraph_model_for_plan(self, plan: ChangePlan) -> ParagraphModel:
         if plan.target.element_type not in {"header", "footer"}:
-            raise ValueError(
+            raise ProposalFailure("unsupported_element_type",
                 "HeaderFooterPartAdapter supports only header/footer, got "
                 f"{plan.target.element_type}"
             )
@@ -59,19 +64,19 @@ class HeaderFooterPartAdapter(DocumentPartAdapter):
         part_name = plan.target.part_name
         container_path = plan.target.container_path
         if not container_path:
-            raise ValueError(
+            raise ProposalFailure("story_container_missing",
                 f"Missing container_path for {plan.target.element_id} in {part_name}"
             )
 
         tree = self.get_tree(part_name)
         expected_root = "hdr" if plan.target.element_type == "header" else "ftr"
         if tree.getroot().tag != f"{{{NSMAP['w']}}}{expected_root}":
-            raise ValueError(
+            raise ProposalFailure("story_type_mismatch",
                 f"Part {part_name} is not a {plan.target.element_type} OOXML story"
             )
         matches = tree.xpath(container_path, namespaces=NSMAP)
         if len(matches) != 1:
-            raise ValueError(
+            raise ProposalFailure("story_paragraph_not_unique",
                 f"Expected one paragraph for {plan.target.element_id} at "
                 f"{container_path}, found {len(matches)}"
             )
@@ -92,7 +97,7 @@ class HeaderFooterPartAdapter(DocumentPartAdapter):
             and max(node.start, plan.anchor.start) < min(node.end, plan.anchor.end)
         ]
         if not overlapping_nodes:
-            raise ValueError(
+            raise ProposalFailure("no_overlapping_text_nodes",
                 f"No overlapping text nodes found for anchor in {plan.target.element_id}"
             )
 
@@ -114,4 +119,4 @@ class HeaderFooterPartAdapter(DocumentPartAdapter):
             or not part_name.startswith("word/")
             or not part_name.endswith(".xml")
         ):
-            raise ValueError(f"Unsafe or invalid OOXML story part: {part_name}")
+            raise ProposalFailure("invalid_story_part", f"Unsafe or invalid OOXML story part: {part_name}")

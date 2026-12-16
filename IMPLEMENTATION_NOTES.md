@@ -71,3 +71,23 @@ The generated packages pass the automated structural and round-trip checks. Befo
 - Pilot run summaries (same report, GPT-5.2, temperature 1.0, all review options enabled): R/10: 44 accepted, 43 applied; S/19: 39 accepted, 33 applied; T/70: 106 accepted, 93 applied; U/70 with anchor patch: 94 accepted, 75 applied. U reported 64 word-level changes, 11 span fallbacks and 13 unsafe spans out of 19 failed insertions. S reported two recovered independent corrections; T one; U none. The broad low/high distinction is supported by these observations; within-profile monotonicity and a linguistic accuracy percentage are not established. Runs are independent model samples, not a frozen-input causal comparison.
 - Patch 6 changes only reporting text, documentation and tests. The LIX after-value is explicitly a simulation of eligible accepted suggestions, not a measurement of the rendered document. The Word report distinguishes acceptance by backend checks from successful insertion and explains variation between runs and the scope of the level. No new model call or change to selection/rendering algorithms.
 - Before merging: run the full test suite in the project virtual environment and verify representative real Word output, including accept/reject, footnotes, and the report section. Pilot feedback should drive further linguistic calibration rather than adding speculative guards. See BACKLOG.md for deferred items.
+
+## Proposal outcome diagnostics (follow-up to the edit-level pilot)
+
+- The accepted-list index is assigned in `ChangePlanner.build_plans` and
+  carried by each plan, so grouped/right-to-left rendering cannot misattribute
+  results. Every accepted proposal gets an outcome, including planning skips.
+- `ProposalFailure` subclasses the existing `ValueError` and preserves its
+  message, with a stable reason code. Both renderers return the code, including
+  conflict, anchor, footnote, container and unsafe-span failures. Unknown
+  exceptions get a generic code; no raw exception message enters the new
+  per-proposal diagnostics or skipped-proposal log entries.
+- `RunSummary.proposal_outcomes` and `planning_skipped` are additive, without
+  changing the existing counters, data retention, model calls, rendering
+  order, or protection of anchors and opaque Word structures.
+- Frozen synthetic tests cover different execution order on the same element,
+  plan skips, overlapping proposals, stale anchors, cross-paragraph footnotes,
+  unsafe footnote-reference runs, generic exceptions and zero proposals.
+  Replay run U's saved suggestions and original DOCX in a dev-only diagnostic
+  run if they are available; otherwise collect new outcomes on the same
+  report and explicitly distinguish the new model sample from run U.

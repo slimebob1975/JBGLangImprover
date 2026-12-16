@@ -16,6 +16,7 @@ try:
     from app.src.JBGTrackedChangesRenderer import TrackedChangesRenderer
     from app.src.JBGUsageTracker import UsageTracker
     from app.src.JBGRunSummary import RunSummary
+    from app.src.JBGProposalDiagnostics import log_skipped_proposal
     from app.src.JBGEditLevel import get_edit_profile, build_local_prompt
     from app.src.JBGModelAssessment import summarize_assessments
     from app.src.JBGQualityGuards import summarize_quality_guards
@@ -37,6 +38,7 @@ except ModuleNotFoundError:
     from JBGTrackedChangesRenderer import TrackedChangesRenderer
     from JBGUsageTracker import UsageTracker
     from JBGRunSummary import RunSummary
+    from JBGProposalDiagnostics import log_skipped_proposal
     from JBGEditLevel import get_edit_profile, build_local_prompt
     from JBGModelAssessment import summarize_assessments
     from JBGQualityGuards import summarize_quality_guards
@@ -387,8 +389,14 @@ class JBGLanguageImprover:
             except Exception as ex:
                 self.logger.warning("Suggestion split dry-run skipped: %s", ex)
 
+        # Keep the actual list so even an interrupted planning step can be inspected.
+        self.run_summary.proposal_outcomes = planner.proposal_outcomes
         plans = planner.build_plans(self.validated_suggestions)
         self.run_summary.local_suggestions.planned = len(plans)
+        self.run_summary.local_suggestions.planning_skipped = sum(
+            outcome["planning_status"] == "skipped"
+            for outcome in planner.proposal_outcomes
+        )
 
         self.logger.info(f"Built change plans: {len(plans)}")
 
@@ -417,6 +425,7 @@ class JBGLanguageImprover:
                 renderer = SimpleMarkupRenderer(pkg, self.logger)
 
             self.render_results = renderer.apply_plans(self.change_plans)
+            self._record_render_outcomes()
             if self.docx_mode == "tracked" and self.word_level_changes:
                 # Counts are based on successfully rendered suggestions, not
                 # the number of OOXML revisions created for each suggestion.
@@ -429,8 +438,8 @@ class JBGLanguageImprover:
                 # non-text run is deliberately NOT rewritten or commented on.
                 unsafe = Counter()
                 for result in self.render_results:
-                    if not result.applied and result.message.startswith("unsafe_span_run_content:"):
-                        for tag in result.message.partition(":")[2].split(","):
+                    if not result.applied and result.reason_code == "unsafe_span_run_content":
+                        for tag in result.unsafe_span_elements:
                             if tag:
                                 unsafe[tag] += 1
                 self.run_summary.word_level_diagnostics = {
@@ -439,7 +448,7 @@ class JBGLanguageImprover:
                     "span_fallback": outcomes["span_fallback"],
                     "fallback_reasons": dict(sorted(reasons.items())),
                     "unsafe_span_skipped": sum(
-                        not r.applied and r.message.startswith("unsafe_span_run_content:")
+                        not r.applied and r.reason_code == "unsafe_span_run_content"
                         for r in self.render_results
                     ),
                     "unsafe_span_elements": dict(sorted(unsafe.items())),
@@ -487,13 +496,34 @@ class JBGLanguageImprover:
         self.logger.info(f"Render applied: {applied_count}")
         self.logger.info(f"Render skipped/failed: {failed_count}")
 
-        for result in self.render_results:
-            if not result.applied:
-                target = result.plan.target
-                label = f"{target.element_type}:{target.element_id}"
-                self.logger.warning(f"Render skipped/failed for {label}: {result.message}")
-
         return final_output_path
+
+    def _record_render_outcomes(self):
+        # Renderers group by target and execute right-to-left. Join by the
+        # original accepted-list index, never by order or element_id alone.
+        by_index = {
+            row["proposal_index"]: row
+            for row in (self.run_summary.proposal_outcomes or [])
+        }
+        for result in self.render_results:
+            index = result.plan.proposal_index
+            row = by_index.get(index)
+            reason = None if result.applied else (result.reason_code or "unexpected_render_error")
+            if row is not None:
+                row["rendering_status"] = "applied" if result.applied else "skipped"
+                row["rendering_reason"] = reason
+                if reason == "unsafe_span_run_content":
+                    row["unsafe_span_elements"] = list(result.unsafe_span_elements)
+                if result.applied and getattr(result, "word_level_status", None):
+                    row["word_level_status"] = result.word_level_status
+                    row["word_level_fallback_reason"] = result.word_level_fallback_reason
+            if not result.applied:
+                log_skipped_proposal(
+                    self.logger, index, row["element_type"] if row else None,
+                    row["element_id"] if row else None, "rendering", reason,
+                    footnote_id=row["footnote_id"] if row else None,
+                    unsafe_elements=result.unsafe_span_elements,
+                )
 
     # ------------------------------------------------------------------
     # Hjälpare
