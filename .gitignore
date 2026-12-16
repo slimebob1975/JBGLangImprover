@@ -1,0 +1,39 @@
+# Python
+__pycache__/
+*.py[cod]
+.pytest_cache/
+
+# Virtual environments
+.venv/
+venv/
+env/
+
+# Secrets and local configuration (templates are tracked, the real files are not)
+.env
+openai/*.json
+!openai/*_template.json
+
+# Runtime data created by app/main.py (uploads, logs and results are cleaned automatically)
+uploads/
+logs/
+results/
+
+# Editors and operating systems
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
+desktop.ini
+
+# Word lock files (created while a .docx is open)
+~$*
+
+# Local start files
+start_local_service.ps1
+
+# Local files
+Propagate-GitChanges.ps1
+# Lokala testresultat och utvecklingsverktyg
+/frozen_wordlevel_comparison*.json
+/wordlevel_capture*.json
+/Propagate-GitChanges.ps1
