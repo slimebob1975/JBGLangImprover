@@ -1,6 +1,159 @@
 # Backlog – JBGLangImprover
 
-## Known issues
+## Next development cycles (priority order)
+
+Release baseline: 1.2.1 on `dev` (`b751645`). The next cycles are planned,
+not implemented. Based on comparison with the sister service JBGtranscription
+(Transkriberingshjälpen), version 1.3.0, on 2026-12-16. Keep the two codebases,
+application identities, deployment settings and document pipelines separate.
+Develop and test each patch on a feature branch; merge back to `dev` only
+when the cycle is verified. Do not change production as part of this plan.
+
+### Patch 9 – Regression testing and release stability
+
+**Priority:** isolate the tests before making them automatic. Existing
+`tests/test_data_retention.py` exercises the real upload/result directories
+and real cleanup; the latter also processes logs and job state. There is a
+risk of deleting unrelated local files if these tests are run at startup.
+The sister service addressed this issue in its own server tests. The complete
+Klarspråkshjälpen suite includes both unittest cases and pytest tests;
+`unittest discover` alone does not run the pytest-only functions. Use the
+configured virtual environment and `python -m pytest` as the full-suite gate.
+
+- [ ] **9A – Isolate regression tests from real runtime data.**
+  Audit all web-app tests and fixtures, including upload, download, retention, timer,
+  configuration and job tests. Use per-test temporary locations for uploads, results and logs,
+  isolated job state and scoped environment overrides; clean up only test-owned files, even on
+  failure. Mock external model calls; never send real documents or real API credentials. Prove
+  the cleanup/retention tests still exercise the actual policy within the sandbox and add
+  regression coverage that unrelated files and state cannot be affected. Verify
+  collection/execution of both unittest and pytest tests and document the full-suite command.
+- [ ] **9B – Fail-closed local startup.**
+  Adapt the checked-in `start_local_service_template.ps1`, keeping `app.main:app`, the
+  service's own port/path configuration and its configured venv. Use that environment's Python
+  for pip, tests and Uvicorn; check native exit codes (also Windows PowerShell 5.1), stop on
+  pull/dependency/test failure, use fast-forward-only pull, restore the working directory on
+  failure, and avoid a separate Uvicorn upgrade outside the requirements installation. The
+  full isolated suite must pass before starting the service; test command order and failure
+  handling. Keep user-specific `start_local_service.ps1` ignored and do not overwrite local
+  configuration or commit secrets. Explain how existing local scripts can adopt the template
+  changes.
+- [ ] **9C – Mandatory tests and deterministic Azure packaging.**
+  Add a test gate to both `azure-deploy-langimprover-app_dev.yml` and `_prod.yml`. Create the
+  build venv using Python 3.13 as today and explicitly use its Python for dependency
+  installation, the full pytest suite and build metadata (shell activation does not persist
+  across steps). Fail the build on any test failure; deployment depends on a successful build,
+  not `continue-on-error` or an unconditional deploy. Build the release archive from the
+  tested Git commit (`git archive`) plus generated `build_info.json`; verify no venv,
+  untracked test output, uploads, results, logs, or local secrets are included. Validate
+  deployment from a clean isolated directory or explicit artifact path to avoid stale
+  self-hosted runner files. Preserve the service's Azure identity, app names, slots and secret
+  references. Do not run tests in `startup.sh` at Azure startup.
+- [ ] **9D – Selective GitHub Actions upgrades and release regression tests.**
+  Review the sister service's upgraded checkout, Python setup and artifact upload/download
+  Actions (v5, v6, v6, v7 respectively) against current action requirements and our
+  self-hosted runner before updating. Keep `azure/login` and `auth-type: IDENTITY` unless
+  compatibility and a separate intentional change to its authentication have been verified; do
+  not copy the sister service's OIDC client-ID configuration. Only add a Node toolchain if
+  Klarspråkshjälpen has its own JavaScript tests; the sister service's Node.js 22 test runtime
+  is separate from Actions' internal runtime. Add release-automation regression tests for
+  local test-gate ordering, native failure handling, both workflow gates, archive
+  contents/build metadata and preserved deployment targets. Verify positive and negative paths
+  without deploying from tests. Validate the adapted workflow on dev before any production
+  rollout.
+- [ ] **9E – Document and release 1.2.2.**
+  Update README and IMPLEMENTATION_NOTES with the full-suite command, isolation,
+  local-template migration and CI/deployment test and packaging rules. Record actual
+  verification and any limitations; mark 9A–D complete only when their checks pass. Bump
+  VERSION to 1.2.2 as the final release step. Review the full suite, merge to `dev`, confirm
+  Azure workflow success and the displayed version/commit, and smoke-test the dev service.
+  Keep production promotion separate.
+
+Sister-service references (do not copy application-specific changes verbatim):
+- [Local start gate and test isolation (15 Dec)](https://github.com/slimebob1975/JBGtranscription/commit/71d0424344ee607c335331e6aa56d565a846c376).
+- [Deployment test gate and Git-tracked release archive (15 Dec)](https://github.com/slimebob1975/JBGtranscription/commit/5b03570334c9ab3e4408364f29c26cda29519bcf).
+- [Actions upgrades and release-automation tests (15 Dec)](https://github.com/slimebob1975/JBGtranscription/commit/1303f71385f2f89f9c97f1df6dcb8612a37d9bf0).
+
+### Patch 10 – Safe model preflight and honest failure reporting
+
+**High priority, after patch 9.** Klarspråkshjälpen currently exposes raw
+exception text in some log and status paths while the GUI may show only a
+generic error. Failed model calls can also look like a review with no
+proposals. Distinguish the success of the requested review from successful
+technical rendering of a document, while keeping the local/global pipelines
+and document-integrity checks unchanged.
+
+- [ ] Validate file/request settings and check the API key and selected model at upload before
+  persisting the upload in the service runtime directories or creating a job. Use a short,
+  bounded metadata-only check, no inference, no document or prompt text sent during preflight,
+  and no retry loop. Explain that a successful metadata check does not guarantee inference
+  permission, remaining quota or successful later calls (restricted keys may lack
+  model-metadata access). Frozen offline replays must not acquire an API dependency.
+- [ ] Classify failures using stable application-owned codes and safe Swedish messages:
+  missing key (local validation), rejected key (401), model/access errors (403/404), exhausted
+  quota versus temporary rate limit (429), connection/timeout, transient 5xx and other
+  rejected or unexpected requests. Do not pass raw upstream exceptions, keys or sensitive
+  request/document data to the browser or ordinary logs/diagnostics; apply the same safe error
+  contract across status, upload, run summaries and reports. Retain safe technical context
+  such as phase, error class/code and counts.
+- [ ] Adapt permanent-error handling to the parallel local chunks and optional global review.
+  Stop scheduling unnecessary work after authentication, model-access or quota failures and
+  avoid repeatedly retrying permanent failures; explicitly handle already in-flight requests.
+  Preserve appropriate bounded retries for transient errors rather than copying the sister
+  service's retry policy blindly. Preserve successful independent results and distinguish
+  complete success, explicitly reported partial review, and failed jobs; an entirely failed
+  local review must not be reported as a successful review with zero proposals. The optional
+  global review must still not discard a successful local result. No changes to quality guards
+  or anchor safety.
+- [ ] Show the safe reason and review completeness in the GUI, `_run_summary.json` and "Om
+  klarspråkningen" when included. Preserve successful partial results only when their
+  limitations are made explicit; a result-write failure is a failed job. Test
+  missing/invalid/restricted keys, model access, quota, transient failures, parallel
+  scheduling, partial results, all-failed versus genuine zero-proposal runs, failed
+  downloads/status and absence of sensitive content using mocked clients. Reuse frozen
+  proposals where relevant.
+
+Sister-service references: [model/key preflight (16 Dec)](https://github.com/slimebob1975/JBGtranscription/commit/3c9c23fa97f0de77f67e805f8f59da4822001968) and [safe error classification and partial results (16 Dec)](https://github.com/slimebob1975/JBGtranscription/commit/6c8dad501e81d431620b3879a0e0b3cc0ecde2c2).
+
+### Patch 11 – Word display of footnote motivation comments
+
+- [ ] Investigate the existing issue where the comment module writes footnote motivation
+  comments to XML, but Word does not display them correctly. Reproduce in the supported
+  Microsoft Word versions using an isolated fixture and inspect the actual output package and
+  supported comment anchor placement. Distinguish a missing/invalid anchor from a Word
+  presentation limitation; if direct footnote comments are not supported, evaluate an
+  explicitly linked, safe reference-paragraph alternative. Preserve the original footnote
+  marker, numbering, tracked changes, existing comments and accept/reject text. Do not reopen
+  the resolved 8B text-anchor issue or relax guards to improve comment coverage. Verify in
+  Word before marking complete.
+
+### Later candidates from the sister service (not yet committed to release scope)
+
+- [ ] Manual download retry: investigate failed/partial downloads and an appropriate retention
+  contract first. Currently Klarspråkshjälpen deletes the result after download (one-hour
+  fallback cleanup); unlike the sister service, repeat download after server-side deletion
+  cannot be achieved with GUI changes alone. Preserve the existing privacy/retention policy
+  unless an explicit change is agreed. No re-upload or model calls merely to retry a download
+  if the result is still available.
+- [ ] Remember non-sensitive user preferences, e.g. model, edit level and output choices,
+  validated against the current configuration; do not expand persistence of API keys or
+  document contents. Keep security/privacy defaults explicit. Add client-side regression
+  coverage where new behavior warrants it.
+- [ ] Versioned import/export of named saved prompt instructions, after deciding the
+  user/workgroup workflow. Validate schemas, lengths and conflicts; never silently replace or
+  apply imported instructions or include keys, documents or other sensitive settings.
+  Distinguish named instructions from locked service policy.
+- [ ] Clearer selected-document information and early empty/size/type validation with
+  server-side validation remaining authoritative. Consider small GUI regression tests specific
+  to Klarspråkshjälpen (not the sister service's audio/presentation tests).
+
+Continue the practical linguistic evaluation in parallel with the stability
+work; the measured 8B insertion-rate improvement is not a linguistic-quality
+score. Defer speculative changes to language-model calibration and rendering
+coverage until there is concrete evidence from users. See the existing pilot
+follow-up and global-review roadmap below.
+
+## Known issues and evaluation
 
 ### Follow-up after edit-level pilot (patches 1–5b.1)
 
@@ -15,17 +168,12 @@
 - [ ] Check LIX simulation versus actual rendered text if users require a measured post-rendering value. Current report explicitly labels the simulation.
 
 
-- [ ] The comment module does add comments to footnotes changes, but they do not render properly in Word
 - [ ] `self_overlap_or_merge_risk` rejects common word swaps where the new word is the start of the old one, e.g. `detta` -> `det` (found while testing; pre-existing)
 - [ ] Decide whether replacing a pronoun with what it refers to should pass the similarity check, e.g. `de` -> `Arbetsförmedlingen` in fact boxes (test run c7c86075). It is a common clarity fix, but the replacement is much longer than the original, so today it is rejected as `low_similarity`
 - [ ] Global findings vary considerably between runs of the same document (e.g. a within-section repetition found in two runs and missing in the third); consider a lower temperature for the global call where the model allows it
 - [ ] The extractor does not read text inside body-level content controls (`w:sdt`), because it only reads paragraphs and tables directly in the body, so such text is neither reviewed locally nor globally. Generated content in content controls (tables of contents) is already handled as a placeholder (G3.f). Before fixing: check whether the templates put real text (cover fields, standard text) in content controls. The fix needs new element ids (e.g. `sdt_2_p1`) so existing ids do not shift, and support in both renderers and the comment anchoring. Word template elements inside content controls are covered by the template-elements item
 
-## Planned improvments
-
-### Testing
-
-- [ ] Run all Python tests every time the start script runs (`python -m unittest discover -s tests`), and stop with a clear message if any test fails, so the service never starts on broken code. Notes: the local start script (`start_local_service.ps1`) is not tracked in the repository, so it needs to be added (without secrets) or documented in the README; the tests take about 10–40 seconds and must run inside the virtual environment (otherwise the local `openai` folder shadows the package, see test run 2026-10-23). Consider the same step in both GitHub workflows before deployment, so a failing test also stops a deploy to dev or prod
+## Other planned improvements
 
 ### Data handling and retention
 
@@ -40,75 +188,8 @@
   - Formatting of the original runs is kept; revision ids continue after the highest existing id (`JBGRevisionIds`)
   - Can be turned off with a setting, so the current block mode stays available
 - [X] Tracked changes ("Spåra ändringar och infogade kommentarer") is the default result mode in the form and in `/upload/`; the form defaults are pinned by `tests/test_gui_defaults.py`
-- [ ] High proority: the GUI need to expose what kind of error that happens during the process, e.g. the API key is not accepted or the API quota has ended, and so on and so forth
 - [ ] In the long run, possibly make "Spåra ändringar och infogade kommentarer" the only result mode (it is the default since this patch). The GUI could then be simplified from the two radio buttons to two checkboxes: "Spåra ändringar" and "Infogade kommentarer" (the latter maps to the existing `include_motivations` option, today hidden and always on). Before removing simple markup: check whether anyone depends on it, and decide what the comments checkbox means without tracked changes (simple markup has no comments today)
 - [X] Show "Inloggad som: …" at the top of the page, like the sister service: `/me` returns the name from Azure App Service authentication (header `X-MS-CLIENT-PRINCIPAL-NAME`, URL-decoded, max 200 characters) and `script.js` shows it under the subtitle. Without a login (e.g. locally) the line reads "Inloggad som: okänd användare", like the sister service; if the call fails, the line stays hidden. Display only: the name is never used for authorization
-
-**High priority.** Tell the user clearly when the language model fails,
-and why. Today an invalid API key, a used-up quota, a model the key cannot
-use and a network failure all give the same result: the job finishes as
-if successful, the document has the raw text and sections that only say
-"Sammanfattning var inte tillgänglig", "Förslag till uppföljande frågor
-misslyckades" or "Den anpassade analysen misslyckades", and the cause
-appears only in the server log. Further weaknesses:- The key is first used after the transcription, which for a long
-  recording can take an hour.
-
-- After an error that will not go away, every remaining analysis is still
-  tried and fails the same way. For a used-up quota or a network failure,
-  the OpenAI library also retries each call, so the user waits longer.
-- When the whole job fails, the page only says "Ett fel uppstod vid
-  transkriberingen." and the cause goes to the browser console.
-  Proposal:
-- Check the key at upload, before the transcription starts, by asking
-  OpenAI about the chosen model. The request is free and fast, and
-  reveals both an invalid key and a model the key cannot use. The key
-  must not be logged.
-- Translate errors into plain Swedish by kind: key not accepted (401),
-  no access to the model (403/404), quota used up (429 with
-  insufficient_quota), too many requests (other 429), no connection or
-  timeout, and temporary problems at OpenAI (5xx).
-- After a lasting error (key, quota, model access), skip the remaining
-  analyses and say so once, instead of failing at every step.
-- Show the reason everywhere it matters: in each affected section of the
-  document, as a summary in "Om transkriberingen", and as a visible
-  message on the page, e.g. "Klart, men analyserna kunde inte göras:
-  OpenAI godkände inte API-nyckeln." A failed job should also show its
-  cause on the page, not only in the console.
-- Add tests for each kind of error; the fake client in tests/support.py
-  can raise the OpenAI library's own exceptions.
-
-**High priority.** Tell the user clearly when the language model fails,
-and why. Today an invalid API key, a used-up quota, a model the key cannot
-use and a network failure all give the same result: the job finishes as
-if successful, the document has the raw text and sections that only say
-"Sammanfattning var inte tillgänglig", "Förslag till uppföljande frågor
-misslyckades" or "Den anpassade analysen misslyckades", and the cause
-appears only in the server log. Further weaknesses:- The key is first used after the transcription, which for a long
-  recording can take an hour.
-
-- After an error that will not go away, every remaining analysis is still
-  tried and fails the same way. For a used-up quota or a network failure,
-  the OpenAI library also retries each call, so the user waits longer.
-- When the whole job fails, the page only says "Ett fel uppstod vid
-  transkriberingen." and the cause goes to the browser console.
-  Proposal:
-- Check the key at upload, before the transcription starts, by asking
-  OpenAI about the chosen model. The request is free and fast, and
-  reveals both an invalid key and a model the key cannot use. The key
-  must not be logged.
-- Translate errors into plain Swedish by kind: key not accepted (401),
-  no access to the model (403/404), quota used up (429 with
-  insufficient_quota), too many requests (other 429), no connection or
-  timeout, and temporary problems at OpenAI (5xx).
-- After a lasting error (key, quota, model access), skip the remaining
-  analyses and say so once, instead of failing at every step.
-- Show the reason everywhere it matters: in each affected section of the
-  document, as a summary in "Om transkriberingen", and as a visible
-  message on the page, e.g. "Klart, men analyserna kunde inte göras:
-  OpenAI godkände inte API-nyckeln." A failed job should also show its
-  cause on the page, not only in the console.
-- Add tests for each kind of error; the fake client in tests/support.py
-  can raise the OpenAI library's own exceptions.
 
 ### Future: multi-language support
 
