@@ -324,6 +324,7 @@ Model calls are retried automatically on rate limits, server errors and timeouts
 The page shows the version under the title, e.g. "Version 1.0.0 · a1b2c3d (dev)", and the same information is saved in `<file>_run_summary.json` and in "Om klarspråkningen", so every result can be traced to the code that produced it.
 
 - The version number is in the file `VERSION`; update it by hand for each release.
+- Version 1.2.1 adds per-proposal planning/rendering diagnostics and fixes footnote text-anchor coordinates without weakening tracked-change safety. A frozen 55-proposal replay on one report improved from 46 to 50 applied changes, while the same five unsafe spans remained protected. See [implementation notes](IMPLEMENTATION_NOTES.md) for scope and verification details; this is not a linguistic-quality score.
 - Commit, branch and environment come from `build_info.json`, written by `scripts/write_build_info.py` in the build step of both workflows (the deployed package does not contain `.git`). Locally, the commit is read from git; without git the line shows "(lokal)".
 
 Endpoints: `/` (the page), `/config`, `/me`, `/get_editable_prompt/`, `/upload/`, `/status/{job_id}`, `/download/{job_id}`, `/healthz`.

@@ -117,9 +117,45 @@ The generated packages pass the automated structural and round-trip checks. Befo
   report reproduced four prefix failures before the fix and four successful
   insertions afterwards. Accept/reject text projections and special-node
   counts were verified for all footnotes. No model calls were made.
-- Next: replay the same 55 accepted suggestions, with the original document,
-  mode and comments unchanged. Expect the four footnote anchor failures to
-  resolve or reveal another safety reason; keep all five unsafe paragraph
-  failures protected. The four-proposal probe is not a replay of the actual
-  55 accepted suggestions. Historical run U remains unverified. Manually
-  inspect the resulting Word document, especially footnotes and comments.
+
+## Release verification: 1.2.1 (patches 8A–8B)
+
+The actual frozen-proposal replay was repeated locally with patch 8B applied
+and compared with the patch 8A baseline (`36fafcc`). Both diagnostics have
+identical SHA-256 digests for the source DOCX and the accepted suggestion
+list, the same word-level tracked mode and motivations enabled, and zero
+model calls. The committed 8B files were also checked against the tested
+patch (commit `20ed6c7`). The replay ran before the version bump, so both
+replay summaries identify version 1.2.0 and the then-current 8A commit.
+
+| Metric | Patch 8A | Patch 8B |
+| --- | ---: | ---: |
+| Accepted / planned | 55 / 55 | 55 / 55 |
+| Planning skips | 0 | 0 |
+| Applied | 46 | 50 |
+| Rendering failures | 9 | 5 |
+| Word-level changes | 35 | 38 |
+| Span fallback | 11 | 12 |
+| Footnote anchor prefix mismatches | 4 | 0 |
+| Unsafe paragraph spans skipped | 5 | 5 |
+| Motivation comments reported applied | 46 | 50 |
+| Applied share of accepted proposals | 83.6% | 90.9% |
+
+- Only proposal indices 52–55 changed: `footnote_3` (XML id 4),
+  `footnote_10` (11), `footnote_12` (13) and `footnote_18` (19) went from
+  `anchor_prefix_mismatch` to applied. Three use word-level rendering and
+  one uses the existing safe span fallback.
+- All remaining 51 per-proposal records are identical, including the five
+  `unsafe_span_run_content` rejections (indices 21, 27, 29, 33 and 39).
+  The OOXML tag counts are identical: `footnoteReference` occurs in four
+  rejected proposals and `lastRenderedPageBreak` in four (overlap possible).
+  These are intentional safeguards, not failures to optimize away.
+- The 7.3 percentage-point gain is a controlled technical insertion-rate
+  result on one frozen proposal list, not a measure of linguistic quality
+  or a general success-rate guarantee. Historical run U remains unverified.
+- The known Word display issue for motivation comments in footnotes remains
+  open. Comment counts describe renderer outcomes, not visual presentation
+  in Word. Keep checking representative Word documents before deployment.
+- Version 1.2.1 contains the diagnostic and footnote fixes plus documentation.
+  No changes to model selection, prompts, quality guards or tracked-span
+  safety are introduced by the release documentation/version update.
