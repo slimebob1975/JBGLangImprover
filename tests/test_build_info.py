@@ -55,12 +55,13 @@ class BuildScriptAndWorkflowTests(unittest.TestCase):
                          ("f00dbabe1234", "prod", "42", "prod"))
         self.assertEqual(info["repository_url"], "https://github.com/iaf/JBGLangImprover")
 
-    def test_both_workflows_write_build_info_before_packaging(self):
+    def test_both_workflows_generate_build_info_during_packaging(self):
         for env in ("dev", "prod"):
             with self.subTest(env=env):
                 text = (ROOT / ".github" / "workflows" / f"azure-deploy-langimprover-app_{env}.yml").read_text(encoding="utf-8")
-                step = text.index(f"python scripts/write_build_info.py {env}")
-                self.assertLess(step, text.index("zip release.zip"))
+                step = text.index(f"-m scripts.package_release {env}")
+                self.assertLess(text.index("-m pytest -q"), step)
+                self.assertLess(step, text.index("uses: actions/upload-artifact@"))
 
 
 class VersionInResultsTests(unittest.TestCase):

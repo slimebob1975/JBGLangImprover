@@ -212,3 +212,39 @@ replay summaries identify version 1.2.0 and the then-current 8A commit.
   pytest and the new Windows execution test must be verified in the project
   virtual environment before 9C. VERSION remains 1.2.1; deployment and
   application code are unchanged.
+
+## Patch 9C – required tests and commit-based Azure packaging
+
+- The maintainer reported a successful 9B test run and local startup;
+  9B was committed and pushed as commit 28cdd7b before this patch.
+- Both dev and prod workflows retain their triggers, self-hosted runner,
+  Python 3.13, Azure managed identity, secret references and deployment
+  targets. The build creates a fresh venv in a unique RUNNER_TEMP directory
+  and invokes that Python explicitly for installation, the full isolated
+  pytest suite and release packaging. Deploy still depends on build success.
+- The shared release packager requires HEAD to match GITHUB_SHA and the
+  tracked tree to remain unchanged, creates the archive using git archive,
+  adds fresh build_info.json, and checks its member set, commit comment and
+  CRC integrity. Untracked data and stale output cannot enter the archive.
+  Known local paths accidentally committed to Git cause a build failure;
+  this is not a general secret-content scanner. The tracked file set is
+  deterministic, not the timestamped metadata bytes.
+- Build and deploy use separate unique temporary directories. The deploy
+  job downloads and verifies the exact ZIP and passes its explicit path to
+  the existing Azure action, rather than extracting into a stale checkout.
+  No changes to startup.sh, application code or action versions.
+- The archive regression tests cover dev/prod metadata, untracked data,
+  dirty or mismatching commits, forbidden tracked paths and stale output.
+  Both workflows are checked for test-gate order, separate paths and
+  preserved Azure settings. The local offline run passed 328 unittest
+  cases; one Windows-specific startup test was skipped. YAML and Bash
+  syntax checks passed for both workflows. Full pytest and real GitHub
+  Actions/Azure execution require the project environment and dev release.
+  No Azure deployment is performed by these tests. VERSION remains 1.2.1.
+- In a disposable checkout, the exact workflow shell commands were
+  simulated with pip/pytest stubs and the actual packager. Both target
+  environments produced all 112 tracked files plus fresh metadata with
+  byte-for-byte Git contents; intentionally introduced unrelated local files
+  stayed untouched. Simulated pip/pytest failures stopped packaging and
+  corrupt download ZIPs failed the pre-deployment check. This was not an
+  execution of the GitHub Actions runner or Azure deployment.

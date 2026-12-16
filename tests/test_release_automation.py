@@ -231,5 +231,48 @@ sys.exit(19 if os.environ["JBG_STARTUP_FAIL_STEP"] == step else 0)
         self._assert_steps(run, records, [])
 
 
+class DeploymentTestGateTests(unittest.TestCase):
+    def test_both_workflows_require_full_suite_before_packaging_and_deploy(self):
+        for environment in ("dev", "prod"):
+            with self.subTest(environment=environment):
+                path = ROOT / ".github" / "workflows" / f"azure-deploy-langimprover-app_{environment}.yml"
+                workflow = path.read_text(encoding="utf-8")
+                commands = [
+                    "python-version: '3.13'",
+                    'python -m venv "$build_dir/venv"',
+                    '"$BUILD_DIR/venv/bin/python" -m pip install -r requirements.txt',
+                    'test "$(git rev-parse HEAD)" = "$GITHUB_SHA"',
+                    "git diff --quiet HEAD --",
+                    '"$BUILD_DIR/venv/bin/python" -m pytest -q',
+                    f'"$BUILD_DIR/venv/bin/python" -m scripts.package_release {environment}',
+                    "uses: actions/upload-artifact@",
+                    "needs: build",
+                    "uses: actions/download-artifact@",
+                    'unzip -tq "$DEPLOY_DIR/release.zip"',
+                    "uses: azure/login@v2",
+                    "uses: azure/webapps-deploy@v3",
+                ]
+                positions = [workflow.index(command) for command in commands]
+                self.assertEqual(positions, sorted(positions))
+                self.assertNotIn("continue-on-error:", workflow)
+                self.assertNotIn("always()", workflow)
+                self.assertNotIn("source venv/bin/activate", workflow)
+                self.assertNotIn("zip release.zip ./*", workflow)
+                self.assertNotIn("unzip -o release.zip", workflow)
+                self.assertIn('mktemp -d "$RUNNER_TEMP/langimprover-build.XXXXXX"', workflow)
+                self.assertIn('mktemp -d "$RUNNER_TEMP/langimprover-deploy.XXXXXX"', workflow)
+                self.assertIn("path: " + "$" + "{{ env.BUILD_DIR }}/release.zip", workflow)
+                self.assertIn("path: " + "$" + "{{ env.DEPLOY_DIR }}", workflow)
+                self.assertIn("package: " + "$" + "{{ env.DEPLOY_DIR }}/release.zip", workflow)
+                self.assertIn("if-no-files-found: error", workflow)
+                self.assertIn(f"branches:\n      - {environment}", workflow)
+                self.assertIn("auth-type: IDENTITY", workflow)
+                self.assertIn("tenant-id: " + "$" + "{{ secrets.AZURE_TENANT_ID }}", workflow)
+                self.assertIn("subscription-id: " + "$" + "{{ secrets.AZURE_SUBSCRIPTION_ID }}", workflow)
+                self.assertIn("app-name: 'app-iaf-langimprover'", workflow)
+                self.assertIn(f"slot-name: '{environment}'", workflow)
+        self.assertNotIn("pytest", (ROOT / "startup.sh").read_text(encoding="utf-8"))
+
+
 if __name__ == "__main__":
     unittest.main()

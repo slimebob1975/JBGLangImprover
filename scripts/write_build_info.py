@@ -1,11 +1,12 @@
 """
-Skriver build_info.json i byggsteget i GitHub Actions, innan appen packas.
+Genererar byggmetadata till build_info.json för GitHub Actions och lokala körningar.
 
-Den driftsatta appen kan inte fråga git om sin version, eftersom arbetsflödet
-packar den med "zip release.zip ./* -r", som utelämnar mappen .git. Därför
-sparas commit, gren, körningsnummer och byggtid här och läses av appen.
+Den driftsatta appen kan inte fråga git om sin version, eftersom
+releasepaketet byggs från den testade Git-committen utan .git.
+scripts.package_release använder build_info() for att lägga till metadata
+direkt i ZIP-filen. Den här modulen kan även skriva en lokal metadatafil.
 
-Användning i arbetsflödet:  python scripts/write_build_info.py dev
+Användning lokalt: python scripts/write_build_info.py dev
 """
 
 import json
