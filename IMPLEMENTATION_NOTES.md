@@ -296,3 +296,57 @@ replay summaries identify version 1.2.0 and the then-current 8A commit.
   The adapted workflows must still succeed in GitHub Actions on dev before
   any production rollout. No application or startup changes; VERSION
   remains 1.2.1.
+
+
+## Patch 9E – release 1.2.2
+
+Prepared on 2026-12-16 after verification of the committed 9D baseline
+(`a799fae1c23ae0bcda5860caabc59283eb2cc815`).
+This patch changes only BACKLOG.md, README.md, IMPLEMENTATION_NOTES.md
+and VERSION (1.2.1 -> 1.2.2). There are no changes to application code,
+prompts, model settings, safety guards, rendering, retention, test code,
+dependencies, startup or the workflows themselves.
+
+### Verification record for 9A–D
+
+| Patch | Commit | Verification before 9E |
+| --- | --- | --- |
+| 9A | `e78f822` | Maintainer reported full pytest success; isolated runtime and cleanup tests verified offline. |
+| 9B | `28cdd7b` | Maintainer reported full pytest success and successful practical local startup using the adapted personal script. |
+| 9C | `f5a92f2` | Maintainer reported full pytest success; offline archive and workflow checks passed. |
+| 9D | `a799fae` | Maintainer's Windows pytest run: 549 passed, 2 skipped, 221 subtests passed in 95.32 s; no failures. |
+
+The two 9D skips were exactly the Linux-specific workflow execution
+tests (tests/test_workflow_execution.py, build/download verification and
+failed-build handling). The Windows-native startup execution test was
+not skipped in the reported suite. The offline Linux development run
+passed 330 unittest cases, including both new shell tests; it skipped
+the Windows-native execution test and used the dependency substitution
+described in 9A–D. This is complementary evidence, not a complete Linux
+pytest run or a real Actions/Azure deployment.
+
+During application of 9D on Windows, Git flagged CRLF endings on the
+two added requirements lines. The maintainer normalized requirements.txt
+to LF, reran the full pytest suite and committed the resulting patch.
+The committed requirements file matches the intended 9D contents;
+PyYAML is an explicit test dependency.
+
+### Release and deployment status
+
+9A–D implementation and local verification are complete. The version
+file is now 1.2.2 on the prepared release branch. The same offline
+regression run after 9E passed 330 unittest cases, including the version
+and both Linux shell tests, with one Windows-native skip. Full pytest
+in the project's virtual environment and the merge/deployment to dev
+have not yet been performed for 9E. Run the README dev release
+acceptance checklist before closing patch 9.
+
+Confirm that the dev workflow actually executes the required test suite,
+passes the release ZIP/digest verification and deploys the expected
+commit. Verify health, version/build metadata and a functional DOCX smoke
+test using the deployed dev service. Record the actual run URL, deployed
+SHA and outcome. The 2.338.2 runner evidence and sister-service runs
+recorded in 9D support the action upgrades but do not establish that
+Klarspråkshjälpen's adapted workflow has deployed successfully. Azure
+Login v2's older runtime warning remains a separate compatibility
+decision. No production deployment is part of 9E.

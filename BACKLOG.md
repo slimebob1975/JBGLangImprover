@@ -1,73 +1,68 @@
 # Backlog – JBGLangImprover
 
-## Next development cycles (priority order)
+## Release status and next development cycles (priority order)
 
-Release baseline: 1.2.1 on `dev` (`b751645`). The next cycles are planned,
-not implemented. Based on comparison with the sister service JBGtranscription
-(Transkriberingshjälpen), version 1.3.0, on 2026-12-16. Keep the two codebases,
-application identities, deployment settings and document pipelines separate.
-Develop and test each patch on a feature branch; merge back to `dev` only
-when the cycle is verified. Do not change production as part of this plan.
+Release baseline: 1.2.1 on `dev` (`b751645`). Version 1.2.2 is prepared on
+the feature branch; the dev deployment and smoke test remain open. The
+stability cycle was informed by comparison with the sister service
+JBGtranscription (Transkriberingshjälpen), version 1.3.0, on 2026-12-16.
+Keep the two codebases, application identities, deployment settings and
+document pipelines separate. Develop and test each patch on a feature
+branch; do not promote to production as part of this cycle.
 
 ### Patch 9 – Regression testing and release stability
 
-**Priority:** isolate the tests before making them automatic. Existing
-`tests/test_data_retention.py` exercises the real upload/result directories
-and real cleanup; the latter also processes logs and job state. There is a
-risk of deleting unrelated local files if these tests are run at startup.
-The sister service addressed this issue in its own server tests. The complete
-Klarspråkshjälpen suite includes both unittest cases and pytest tests;
-`unittest discover` alone does not run the pytest-only functions. Use the
-configured virtual environment and `python -m pytest` as the full-suite gate.
+**Status:** implementation and local verification of 9A–D complete.
+The maintainer's full Windows pytest run after 9D on 2026-12-16 passed
+549 tests and 221 subtests; two Linux-only execution tests were skipped.
+Both Linux shell tests also passed in the offline development environment.
+The complete isolated suite is now the required local-start and CI gate;
+`unittest discover` alone is not sufficient. See IMPLEMENTATION_NOTES.md
+for evidence and limitations.
 
-- [ ] **9A – Isolate regression tests from real runtime data.**
-  Audit all web-app tests and fixtures, including upload, download, retention, timer,
-  configuration and job tests. Use per-test temporary locations for uploads, results and logs,
-  isolated job state and scoped environment overrides; clean up only test-owned files, even on
-  failure. Mock external model calls; never send real documents or real API credentials. Prove
-  the cleanup/retention tests still exercise the actual policy within the sandbox and add
-  regression coverage that unrelated files and state cannot be affected. Verify
-  collection/execution of both unittest and pytest tests and document the full-suite command.
-- [ ] **9B – Fail-closed local startup.**
-  Adapt the checked-in `start_local_service_template.ps1`, keeping `app.main:app`, the
-  service's own port/path configuration and its configured venv. Use that environment's Python
-  for pip, tests and Uvicorn; check native exit codes (also Windows PowerShell 5.1), stop on
-  pull/dependency/test failure, use fast-forward-only pull, restore the working directory on
-  failure, and avoid a separate Uvicorn upgrade outside the requirements installation. The
-  full isolated suite must pass before starting the service; test command order and failure
-  handling. Keep user-specific `start_local_service.ps1` ignored and do not overwrite local
-  configuration or commit secrets. Explain how existing local scripts can adopt the template
-  changes.
-- [ ] **9C – Mandatory tests and deterministic Azure packaging.**
-  Add a test gate to both `azure-deploy-langimprover-app_dev.yml` and `_prod.yml`. Create the
-  build venv using Python 3.13 as today and explicitly use its Python for dependency
-  installation, the full pytest suite and build metadata (shell activation does not persist
-  across steps). Fail the build on any test failure; deployment depends on a successful build,
-  not `continue-on-error` or an unconditional deploy. Build the release archive from the
-  tested Git commit (`git archive`) plus generated `build_info.json`; verify no venv,
-  untracked test output, uploads, results, logs, or local secrets are included. Validate
-  deployment from a clean isolated directory or explicit artifact path to avoid stale
-  self-hosted runner files. Preserve the service's Azure identity, app names, slots and secret
-  references. Do not run tests in `startup.sh` at Azure startup.
-- [ ] **9D – Selective GitHub Actions upgrades and release regression tests.**
-  Review the sister service's upgraded checkout, Python setup and artifact upload/download
-  Actions (v5, v6, v6, v7 respectively) against current action requirements and our
-  self-hosted runner before updating. Keep `azure/login` and `auth-type: IDENTITY` unless
-  compatibility and a separate intentional change to its authentication have been verified; do
-  not copy the sister service's OIDC client-ID configuration. Only add a Node toolchain if
-  Klarspråkshjälpen has its own JavaScript tests; the sister service's Node.js 22 test runtime
-  is separate from Actions' internal runtime. Add release-automation regression tests for
-  local test-gate ordering, native failure handling, both workflow gates, archive
-  contents/build metadata and preserved deployment targets. Verify positive and negative paths
-  without deploying from tests. Validate the adapted workflow on dev before any production
-  rollout.
-- [ ] **9E – Document and release 1.2.2.**
-  Update README and IMPLEMENTATION_NOTES with the full-suite command, isolation,
-  local-template migration and CI/deployment test and packaging rules. Record actual
-  verification and any limitations; mark 9A–D complete only when their checks pass. Bump
-  VERSION to 1.2.2 as the final release step. Review the full suite, merge to `dev`, confirm
-  Azure workflow success and the displayed version/commit, and smoke-test the dev service.
-  Keep production promotion separate.
+- [x] **9A – Isolate regression tests from real runtime data** (`e78f822`).
+  Web-app tests, including actual retention/cleanup, use disposable
+  uploads/results/logs, isolated jobs and scoped environment overrides.
+  Unmocked model calls are blocked. Tests restore state and close file
+  handles even on failure. The maintainer verified the full pytest suite.
+- [x] **9B – Fail-closed local startup** (`28cdd7b`).
+  The tracked PowerShell template retains the app, configured paths, port
+  and venv. Fast-forward-only pull, venv creation, dependency installation,
+  full pytest and Uvicorn use checked native exit codes. A failure prevents
+  subsequent commands, and the caller's working directory is restored.
+  Existing local scripts remain ignored and are migrated without
+  overwriting personal configuration. Full pytest and actual local
+  startup were verified by the maintainer.
+- [x] **9C – Mandatory tests and commit-based Azure packaging** (`f5a92f2`).
+  Both workflows require tests in a fresh Python 3.13 venv before a
+  successful build can deploy. Archive exactly the tested Git commit plus
+  fresh build metadata, excluding untracked and known forbidden local
+  paths. Deploy from a separate isolated directory. Preserve identity,
+  secret references and app/slot settings; do not run tests in Azure
+  startup. Full pytest and offline archive/workflow tests passed.
+- [x] **9D – Selective GitHub Actions upgrades and release regression tests**
+  (`a799fae`). Verified runner compatibility (2.338.2 and successful
+  sister-service runs); use checkout v5, setup-python v6, upload-artifact
+  v6 and download-artifact v7. Keep Azure managed identity/login v2 and
+  webapps-deploy v3; no application Node toolchain. Parsed workflow,
+  Windows startup, archive and Linux shell regressions cover positive
+  and negative paths. SHA-256 and ZIP checks stop a missing, invalid or
+  substituted artifact before Azure login. The 9D Windows pytest and
+  offline Linux results are recorded above; adapted Azure execution
+  is still pending.
+- [x] **9E – Release documentation and VERSION 1.2.2.**
+  Update README, IMPLEMENTATION_NOTES and this status; prepare the
+  version-only release with no application, test or workflow changes.
+- [ ] **9E – Dev release acceptance (after applying 9E).**
+  Rerun the complete pytest suite, review skips, commit and merge to
+  `dev`. Verify that the GitHub Actions run for the exact merged commit
+  passes the build (including both Linux-specific workflow tests), artifact
+  verification and Azure deploy. Check `/healthz`, `/config`, the GUI
+  version/commit and a smoke test with a non-sensitive test DOCX and
+  authorized model/key. Record the deployed commit, workflow run and
+  smoke-test result before closing the cycle. Follow the checklist in
+  README. Production promotion is a separate decision and is not authorized
+  by this dev release.
 
 Sister-service references (do not copy application-specific changes verbatim):
 - [Local start gate and test isolation (15 Dec)](https://github.com/slimebob1975/JBGtranscription/commit/71d0424344ee607c335331e6aa56d565a846c376).
