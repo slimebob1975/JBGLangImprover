@@ -34,7 +34,7 @@ This change completes the first modernization step agreed for JBGLangImprover.
 Run from the repository root:
 
 ```bash
-python -m unittest discover -s tests -v
+python -m pytest -q
 ```
 
 The tests create temporary Word files and cover:
@@ -159,3 +159,30 @@ replay summaries identify version 1.2.0 and the then-current 8A commit.
 - Version 1.2.1 contains the diagnostic and footnote fixes plus documentation.
   No changes to model selection, prompts, quality guards or tracked-span
   safety are introduced by the release documentation/version update.
+
+
+## Patch 9A – regression test isolation
+
+- All web-app tests, including the default-prompt import, use a test-owned
+  temporary working directory before importing or exercising `app.main`.
+  Real static/template assets are copied; the service's upload, result and
+  log paths and in-memory jobs are overridden only within the test.
+- Pytest is the canonical full-suite runner, collecting unittest and pytest
+  cases. Its per-test guard disables inherited debug/capture/split flags,
+  prevents dotenv loading and unmocked OpenAI clients, and restores the
+  environment. Model mocks and deliberate test-local overrides still work.
+- Tests close their clients/lifespans and test-owned file loggers before
+  deleting temporary directories, including on failure. Rendering test
+  scratch directories are cleaned up as well.
+- Regression tests exercise actual cleanup/retention, status/download and
+  upload against old sentinel files/jobs in a separate disposable runtime;
+  they check state restoration, failure teardown, closed log handles and
+  collection without importing the app in the repository root.
+- No application, retention policy, model, workflow, or version changes.
+  The full suite must pass in the project virtual environment before 9B.
+- Local verification of 9A: 317 unittest cases passed with the same per-test
+  guard; 11 changed edit-level cases also passed when invoked directly.
+  The sandbox lacks pytest and the installed project SDK/docx environment,
+  so this is not a full-suite result. No runtime directories were created
+  during collection or execution in the checkout. The apply script requires
+  a successful full pytest run using the project's own virtual environment.

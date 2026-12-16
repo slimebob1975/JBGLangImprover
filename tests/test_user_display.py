@@ -1,5 +1,6 @@
-import os
 import unittest
+
+from tests.runtime_isolation import isolated_app
 
 try:
     from fastapi.testclient import TestClient
@@ -12,17 +13,9 @@ except ImportError:  # pragma: no cover - beror på miljön
 class CurrentUserEndpointTests(unittest.TestCase):
     """Endpointen /me för raden "Inloggad som: …"."""
 
-    @classmethod
-    def setUpClass(cls):
-        # main.py använder relativa sökvägar (static, templates) från repots rot
-        cls._cwd = os.getcwd()
-        os.chdir(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-        from app import main
-        cls.client = TestClient(main.app)
-
-    @classmethod
-    def tearDownClass(cls):
-        os.chdir(cls._cwd)
+    def setUp(self):
+        main = self.enterContext(isolated_app())
+        self.client = self.enterContext(TestClient(main.app))
 
     def get_user(self, header=None):
         headers = {"X-MS-CLIENT-PRINCIPAL-NAME": header} if header is not None else {}

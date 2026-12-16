@@ -15,7 +15,7 @@ from app.src import JBGLangImprovSuggestorAI as suggestor_module
 from app.src.JBGDataRetention import DEBUG_ENV_VAR, loggable_text, run_file_paths
 from app.src.JBGLangImprovSuggestorAI import JBGLangImprovSuggestorAI
 
-ROOT = Path(__file__).resolve().parents[1]
+from tests.runtime_isolation import ROOT, isolated_app
 
 try:
     from fastapi.testclient import TestClient
@@ -65,16 +65,10 @@ class LoggedTextTests(unittest.TestCase):
 class AppRetentionTests(unittest.TestCase):
     """Hela flödet genom appen: uppladdning, körning, nedladdning och städning."""
 
-    @classmethod
-    def setUpClass(cls):
-        cls._cwd = os.getcwd()
-        os.chdir(ROOT)   # main.py använder relativa sökvägar från repots rot
-        from app import main
-        cls.main = main
-
-    @classmethod
-    def tearDownClass(cls):
-        os.chdir(cls._cwd)
+    def setUp(self):
+        self.main = self.enterContext(isolated_app())
+        self.client = TestClient(self.main.app)
+        self.addCleanup(self.client.close)
 
     def run_job(self, debug=""):
         main = self.main
@@ -88,7 +82,7 @@ class AppRetentionTests(unittest.TestCase):
             choices=[SimpleNamespace(message=SimpleNamespace(content="[]"))], usage=None))))
         with mock.patch.object(suggestor_module.openai, "OpenAI", return_value=client), \
              mock.patch.dict(os.environ, {DEBUG_ENV_VAR: debug}):
-            response = TestClient(main.app).post("/upload/", data={
+            response = self.client.post("/upload/", data={
                 "api_key": "sk-test", "model": "test-model", "editable_prompt": editable,
                 "temperature": "1", "docx_mode": "simple",
             }, files={"file": ("Retention_test.docx", buffer.getvalue(),
@@ -96,14 +90,17 @@ class AppRetentionTests(unittest.TestCase):
         self.assertEqual(response.status_code, 200)
         job_id = response.json()["job_id"]
         upload = os.path.join(main.UPLOAD_DIR, f"{job_id}_Retention_test.docx")
-        self.addCleanup(lambda: [os.remove(p) for p in run_file_paths(upload) if os.path.exists(p)])
         result = os.path.join(main.RESULTS_DIR, f"{job_id}.result.docx")
-        self.addCleanup(lambda: os.path.exists(result) and os.remove(result))
         return job_id, upload, result
 
     def test_upload_and_diagnostics_are_deleted_after_the_run(self):
         job_id, upload, result = self.run_job()
         self.assertTrue(self.main.jobs_lang[job_id]["done"])
+        self.assertIsNone(self.main.jobs_lang[job_id]["error"])
+        status = self.client.get(f"/status/{job_id}")
+        self.assertEqual(status.status_code, 200)
+        self.assertTrue(status.json()["done"])
+        self.assertTrue((Path(self.main.LOG_DIR) / f"{job_id}.log").is_file())
         self.assertEqual([p for p in run_file_paths(upload) if os.path.exists(p)], [])
         self.assertTrue(os.path.exists(result))
 
@@ -114,30 +111,76 @@ class AppRetentionTests(unittest.TestCase):
 
     def test_result_is_deleted_after_download(self):
         job_id, _, result = self.run_job()
-        response = TestClient(self.main.app).get(f"/download/{job_id}")
+        response = self.client.get(f"/download/{job_id}")
         self.assertEqual(response.status_code, 200)
         self.assertTrue(response.content.startswith(b"PK"))
         self.assertFalse(os.path.exists(result))
 
     def test_cleanup_removes_old_files_and_prunes_jobs(self):
         main = self.main
-        old = time.time() - 2 * 3600
-        paths = [os.path.join(main.UPLOAD_DIR, "old_test_upload.docx"),
-                 os.path.join(main.RESULTS_DIR, "old_test.result.docx")]
-        for path in paths:
-            Path(path).write_bytes(b"x")
-            os.utime(path, (old, old))
+        now = time.time()
+        old = now - 2 * 3600
+        very_old = now - 31 * 24 * 3600
+        expired = [
+            (Path(main.UPLOAD_DIR) / "old_upload.docx", old),
+            (Path(main.RESULTS_DIR) / "old.result.docx", old),
+            (Path(main.LOG_DIR) / "old.log", very_old),
+        ]
+        retained = [
+            (Path(main.UPLOAD_DIR) / "new_upload.docx", now),
+            (Path(main.RESULTS_DIR) / "new.result.docx", now),
+            (Path(main.LOG_DIR) / "recent.log", old),
+        ]
+        for path, timestamp in expired + retained:
+            path.write_bytes(b"x")
+            os.utime(path, (timestamp, timestamp))
         main.jobs_lang.update({
             "old-done": {"done": True, "created_at": old},
             "old-running": {"done": False, "created_at": old},
-            "new-done": {"done": True, "created_at": time.time()},
+            "expired-running": {"done": False, "created_at": very_old},
+            "new-done": {"done": True, "created_at": now},
         })
-        self.addCleanup(lambda: [main.jobs_lang.pop(k, None) for k in ("old-done", "old-running", "new-done")])
         main.run_cleanup(logging.getLogger("cleanup-test"))
-        self.assertFalse(any(os.path.exists(p) for p in paths))
-        self.assertNotIn("old-done", main.jobs_lang)
-        self.assertIn("old-running", main.jobs_lang)     # pågående jobb får 24 timmar
-        self.assertIn("new-done", main.jobs_lang)
+        self.assertFalse(any(path.exists() for path, _ in expired))
+        self.assertTrue(all(path.read_bytes() == b"x" for path, _ in retained))
+        self.assertEqual(set(main.jobs_lang), {"old-running", "new-done"})
+
+    def test_nested_runtime_does_not_touch_unrelated_files_or_jobs(self):
+        # The outer runtime is a disposable stand-in for an existing service.
+        # Its old files would be deleted if either cleanup call escaped.
+        outside = self.main
+        old = time.time() - 31 * 24 * 3600
+        sentinels = [
+            Path(outside.UPLOAD_DIR) / "existing.docx",
+            Path(outside.RESULTS_DIR) / "existing.result.docx",
+            Path(outside.LOG_DIR) / "existing.log",
+        ]
+        for path in sentinels:
+            path.write_bytes(b"existing service data")
+            os.utime(path, (old, old))
+        snapshots = [(path.read_bytes(), path.stat().st_mtime_ns) for path in sentinels]
+        outside_jobs = outside.jobs_lang
+        outside_jobs["existing"] = {"done": True, "created_at": old}
+        expected_job = dict(outside_jobs["existing"])
+        outside_dirs = (outside.UPLOAD_DIR, outside.RESULTS_DIR, outside.LOG_DIR)
+        outside_cwd = Path.cwd()
+
+        with isolated_app() as inner, TestClient(inner.app) as client:
+            self.assertEqual(inner.jobs_lang, {})
+            self.assertEqual(client.get("/status/existing").status_code, 202)
+            self.assertEqual(client.get("/download/existing").json(), {"error": "Result not found yet"})
+            # The real upload endpoint calls the real cleanup function.
+            with mock.patch.multiple(self, main=inner, client=client):
+                job_id, _, result = self.run_job(debug="1")
+            self.assertTrue(Path(result).is_file())
+            self.assertIsNone(inner.jobs_lang[job_id]["error"])
+            inner.run_cleanup(logging.getLogger("isolation-test"))
+
+        self.assertIs(outside.jobs_lang, outside_jobs)
+        self.assertEqual(outside_jobs, {"existing": expected_job})
+        self.assertEqual((outside.UPLOAD_DIR, outside.RESULTS_DIR, outside.LOG_DIR), outside_dirs)
+        self.assertEqual(Path.cwd(), outside_cwd)
+        self.assertEqual([(p.read_bytes(), p.stat().st_mtime_ns) for p in sentinels], snapshots)
 
     def test_cleanup_runs_on_a_timer(self):
         main = self.main

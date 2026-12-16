@@ -5,7 +5,7 @@ from unittest.mock import patch
 import pytest
 from fastapi.testclient import TestClient
 
-from app import main
+from tests.runtime_isolation import ROOT
 from app.src.JBGEditLevel import get_edit_profile, edit_level_config, build_local_prompt, PROMPT_PROFILES
 from app.src.JBGLanguageImprover import JBGLanguageImprover
 
@@ -23,17 +23,18 @@ def test_invalid_direct_level(level):
         get_edit_profile(level)
 
 
-def test_config():
-    response = TestClient(main.app).get('/config')
+def test_config(main):
+    with TestClient(main.app) as client:
+        response = client.get('/config')
     assert response.status_code == 200
     assert response.json()['edit_level'] == edit_level_config()
     assert edit_level_config()['default'] == 70
 
 
 @pytest.mark.parametrize('level', ['0', '101', '-1', '50.5', 'abc'])
-def test_invalid_upload(level):
-    with patch.object(main, 'setup_run_logger') as logger:
-        response = TestClient(main.app).post('/upload/', data={
+def test_invalid_upload(main, level):
+    with patch.object(main, 'setup_run_logger') as logger, TestClient(main.app) as client:
+        response = client.post('/upload/', data={
             'api_key':'test', 'model':'test', 'edit_level':level},
             files={'file':('test.docx', b'test')})
     assert response.status_code == 422
@@ -41,20 +42,15 @@ def test_invalid_upload(level):
 
 
 @pytest.mark.parametrize('level,key', [(None,None), (50,'balanced'), (70,'thorough'), (81,'very_thorough')])
-def test_upload_passes_level_and_builds_local_prompt(tmp_path, monkeypatch, level, key):
-    for name in ('UPLOAD_DIR','RESULTS_DIR','LOG_DIR'):
-        directory = tmp_path / name
-        directory.mkdir()
-        monkeypatch.setattr(main, name, str(directory))
-    monkeypatch.setattr(main, 'jobs_lang', {})
+def test_upload_passes_level_and_builds_local_prompt(main, level, key):
     data = {'api_key':'test', 'model':'test', 'editable_prompt':'test prompt'}
     if level is not None:
         data['edit_level'] = str(level)
-    result = tmp_path / 'mock-result.docx'
+    result = Path(main.UPLOAD_DIR) / 'mock-result.docx'
     result.write_bytes(b'test')
-    with patch.object(main, 'JBGLanguageImprover') as mock:
+    with patch.object(main, 'JBGLanguageImprover') as mock, TestClient(main.app) as client:
         mock.return_value.run.return_value = str(result)
-        response = TestClient(main.app).post('/upload/', data=data,
+        response = client.post('/upload/', data=data,
             files={'file':('test.docx', b'test')})
     assert response.status_code == 200
     assert main.jobs_lang[response.json()['job_id']]['error'] is None
@@ -140,7 +136,7 @@ def test_profiles_are_cumulative_and_share_assessment_definitions():
 def test_default_profile_matches_static_gui():
     from app.src.JBGEditLevel import DEFAULT_LEVEL
     profile = get_edit_profile(DEFAULT_LEVEL)
-    html = (Path(main.BASE_DIR) / 'templates' / 'index.html').read_text(encoding='utf-8')
+    html = (ROOT / 'templates' / 'index.html').read_text(encoding='utf-8')
     assert f'{DEFAULT_LEVEL} av 100 – {profile.name}' in html
     assert profile.description in html
 

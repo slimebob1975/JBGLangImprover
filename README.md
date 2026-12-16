@@ -379,8 +379,24 @@ Then open `http://127.0.0.1:8000`, upload a Word document, enter an OpenAI API k
 The test suite builds temporary Word documents and uses a simulated model, so no API key is needed. It covers extraction (including hidden text, generated content and other authors' tracked changes), the checks on local proposals, the global review and its validation rules, rendering in both modes (body, tables, text boxes, headers, footers, footnotes, comments), the "Om klarspråkningen" section across many document shapes (including a simulated "reject all"), LIX, parallel calls, the form's defaults and the `/me` endpoint. Run it from the repository root:
 
 ```bash
-python -m unittest discover -s tests -v
+python -m pytest -q
 ```
+
+Use the project's virtual environment with all dependencies in
+`requirements.txt`. Pytest discovers both the unittest classes and the
+standalone pytest functions/parameterized cases; the older
+`unittest discover` command alone is not a full-suite check and does not
+activate the pytest safety fixture.
+
+Web-app tests use `tests.runtime_isolation.isolated_app()` (or the pytest
+`main` fixture): each test imports/uses the app in a temporary working
+directory with its own uploads, results, logs and jobs. Close TestClient
+instances before the context exits. The actual retention and download logic
+runs against those temporary files only. The full pytest suite disables
+inherited diagnostic flags and .env loading, blocks unmocked OpenAI clients,
+and restores environment overrides after each test. Tests may explicitly
+enable diagnostics only in test-owned locations. Run serially within each
+process; these app tests temporarily change process-global paths and cwd.
 
 Tests that need FastAPI are skipped automatically where it is not installed. The project depends on `bayoo-docx` (see `requirements.txt`), a fork of an older python-docx that installs itself as the `docx` module; tests and test fixtures must not rely on newer python-docx features such as `Document.add_comment`.
 

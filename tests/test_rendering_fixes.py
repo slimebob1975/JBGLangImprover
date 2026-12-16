@@ -90,7 +90,9 @@ CASES = {
 class RenderingFixesTests(unittest.TestCase):
     def run_case(self, name, mode):
         build, old, new, _ = CASES[name]
-        tmp = Path(tempfile.mkdtemp())
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        tmp = Path(directory.name)
         source, output = tmp / "source.docx", tmp / "output.docx"
         build(source)
         content = json.dumps([{"type": "paragraph", "element_id": "paragraph_1", "old": old, "new": new,
@@ -103,8 +105,9 @@ class RenderingFixesTests(unittest.TestCase):
                 include_motivations=False, logger=_quiet_logger(f"{name}-{mode}"), docx_mode=mode,
                 include_about_section=False, compute_readability=False)
             improver.run(output_path=str(output))
-        original = etree.fromstring(ZipFile(source).read("word/document.xml")).find(f"{W}body").find(f"{W}p")
-        result = etree.fromstring(ZipFile(output).read("word/document.xml")).find(f"{W}body").find(f"{W}p")
+        with ZipFile(source) as source_zip, ZipFile(output) as output_zip:
+            original = etree.fromstring(source_zip.read("word/document.xml")).find(f"{W}body").find(f"{W}p")
+            result = etree.fromstring(output_zip.read("word/document.xml")).find(f"{W}body").find(f"{W}p")
         return improver, original, result
 
     def test_every_case_is_applied_in_both_modes(self):
@@ -164,7 +167,9 @@ class LegalReferenceTests(unittest.TestCase):
 
     def accepted(self, text, old, new, element_type="paragraph"):
         extra = {"footnote_id": "7"} if element_type == "footnote" else {}
-        path = Path(tempfile.mkdtemp()) / "s.json"
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        path = Path(directory.name) / "s.json"
         path.write_text(json.dumps({"type": "docx", "elements": [
             {"type": element_type, "element_id": f"{element_type}_1", "text": text, **extra}]}, ensure_ascii=False),
             encoding="utf-8")

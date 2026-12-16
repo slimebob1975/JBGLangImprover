@@ -1,5 +1,4 @@
 import json
-import os
 import re
 import tempfile
 import unittest
@@ -9,7 +8,7 @@ from unittest import mock
 from app.src.JBGAboutSectionRenderer import build_about_section_blocks
 from app.src.JBGBuildInfo import read_build_info
 
-ROOT = Path(__file__).resolve().parents[1]
+from tests.runtime_isolation import ROOT, isolated_app
 
 try:
     from fastapi.testclient import TestClient
@@ -88,13 +87,8 @@ class VersionInResultsTests(unittest.TestCase):
 
     @unittest.skipUnless(HAS_FASTAPI, "fastapi saknas i miljön")
     def test_config_returns_the_version(self):
-        cwd = os.getcwd()
-        os.chdir(ROOT)
-        try:
-            from app import main
-            version = TestClient(main.app).get("/config").json()["version"]
-        finally:
-            os.chdir(cwd)
+        with isolated_app() as main, TestClient(main.app) as client:
+            version = client.get("/config").json()["version"]
         self.assertEqual(version["version"], (ROOT / "VERSION").read_text(encoding="utf-8").strip())
         self.assertTrue(version["label"].startswith("Version "))
 

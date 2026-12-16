@@ -1,16 +1,13 @@
 """Regressionstest för skyddade uppgifter i den redigerbara standardprompten."""
-from pathlib import Path
 import unittest
 
-from app.main import load_prompt_parts
-
-
-ROOT = Path(__file__).resolve().parents[1]
+from tests.runtime_isolation import ROOT, isolated_app
 
 
 class DefaultPromptProtectionTests(unittest.TestCase):
     def test_protections_are_in_editable_default_prompt(self):
-        editable, before, after = load_prompt_parts(str(ROOT / "policy" / "prompt_policy.md"))
+        with isolated_app() as main:
+            editable, before, after = main.load_prompt_parts(str(ROOT / "policy" / "prompt_policy.md"))
         self.assertIn("### Skyddade namn, titlar och hänvisningar", editable)
         self.assertIn("### Mallinstruktioner och utkastmarkörer", editable)
         self.assertIn('"arbetslöshetskassor" med "a-kassor"', editable)

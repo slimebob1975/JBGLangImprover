@@ -1,10 +1,7 @@
 import inspect
-import os
 import unittest
 from html.parser import HTMLParser
-from pathlib import Path
-
-ROOT = Path(__file__).resolve().parents[1]
+from tests.runtime_isolation import ROOT, isolated_app
 
 try:
     import fastapi  # noqa: F401
@@ -101,21 +98,16 @@ class GuiDefaultsTests(unittest.TestCase):
 
     @unittest.skipUnless(HAS_FASTAPI, "fastapi saknas i miljön")
     def test_server_defaults_match_the_form(self):
-        cwd = os.getcwd()
-        os.chdir(ROOT)   # main.py använder relativa sökvägar från repots rot
-        try:
-            from app import main
-        finally:
-            os.chdir(cwd)
-        defaults = {name: p.default.default for name, p in inspect.signature(main.upload_file).parameters.items()
-                    if hasattr(p.default, "default")}
-        self.assertEqual(defaults["docx_mode"], "tracked")
-        self.assertIsNone(defaults["edit_level"])
-        self.assertNotIn("word_level_changes", defaults)
-        self.assertNotIn("word_level_changes", inspect.signature(main.upload_file).parameters)
+        with isolated_app() as main:
+            defaults = {name: p.default.default for name, p in inspect.signature(main.upload_file).parameters.items()
+                        if hasattr(p.default, "default")}
+            self.assertEqual(defaults["docx_mode"], "tracked")
+            self.assertIsNone(defaults["edit_level"])
+            self.assertNotIn("word_level_changes", defaults)
+            self.assertNotIn("word_level_changes", inspect.signature(main.upload_file).parameters)
 
-        self.assertEqual((defaults["global_review"], defaults["compute_lix"], defaults["include_about_section"]),
-                         (False, False, False))
+            self.assertEqual((defaults["global_review"], defaults["compute_lix"], defaults["include_about_section"]),
+                             (False, False, False))
 
 
 if __name__ == "__main__":
