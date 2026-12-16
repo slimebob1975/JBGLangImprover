@@ -12,12 +12,14 @@ from zipfile import ZipFile
 
 try:
     from app.src.JBGAboutSectionRenderer import AboutSectionRenderer
+    from app.src.JBGFootnoteText import iter_footnote_source_nodes
     from app.src.JBGContentClassifier import (
         GeneratedFieldTracker, HiddenTextResolver, generated_kind_for_sdt,
         generated_kind_for_style, generated_label,
     )
 except ModuleNotFoundError:
     from JBGAboutSectionRenderer import AboutSectionRenderer
+    from JBGFootnoteText import iter_footnote_source_nodes
     from JBGContentClassifier import (
         GeneratedFieldTracker, HiddenTextResolver, generated_kind_for_sdt,
         generated_kind_for_style, generated_label,
@@ -268,7 +270,9 @@ class DocumentStructureExtractor:
             elements.append(ExtractedElement(
                 type="footnote",
                 element_id=f"footnote_{i}",
-                text=footnote_text.strip(),
+                # Keep the exact source coordinates used by the adapter.
+                # strip() is only for the empty-note check, never the text.
+                text=footnote_text,
                 empty=not bool(footnote_text.strip()),
                 part_name="word/footnotes.xml",
                 container_path=f"/footnotes/footnote[@id='{xml_id}']",
@@ -737,11 +741,7 @@ class DocumentStructureExtractor:
                     if footnote_id in ("-1", "0"):
                         continue
 
-                    full_text = "".join(
-                        (node.text or "") if node.tag == f"{{{W_NS}}}t" else "-"
-                        for node in footnote.iter()
-                        if node.tag in {f"{{{W_NS}}}t", f"{{{W_NS}}}noBreakHyphen"}
-                    )
+                    full_text = "".join(text for _, text in iter_footnote_source_nodes(footnote))
 
                     if full_text.strip():
                         footnotes.append({

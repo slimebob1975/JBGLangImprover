@@ -11,11 +11,17 @@ except ModuleNotFoundError:
 try:
     from app.src.JBGDocxPackage import W_NS, DocxPackage
     from app.src.JBGDataRetention import loggable_text
-    from app.src.JBGRunEditing import append_visible_text, plan_span_edit, replace_runs, split_at_unchanged_hard_hyphens
+    from app.src.JBGRunEditing import (
+        append_visible_text, plan_span_edit, replace_runs,
+        split_at_unchanged_hard_hyphens, unsafe_span_run_elements,
+    )
 except ModuleNotFoundError:
     from JBGDocxPackage import W_NS, DocxPackage
     from JBGDataRetention import loggable_text
-    from JBGRunEditing import append_visible_text, plan_span_edit, replace_runs, split_at_unchanged_hard_hyphens
+    from JBGRunEditing import (
+        append_visible_text, plan_span_edit, replace_runs,
+        split_at_unchanged_hard_hyphens, unsafe_span_run_elements,
+    )
 
 try:
     from app.src.JBGDocumentPartAdapter import DocumentPartAdapter
@@ -301,6 +307,7 @@ class SimpleMarkupRenderer:
             anchor_end=anchor["end"],
             old_text=plan.old_text,
             new_text=plan.new_text,
+            protect_footnote_runs=True,
         )
 
     # ------------------------------------------------------------------
@@ -316,6 +323,7 @@ class SimpleMarkupRenderer:
         anchor_end: int,
         old_text: str,
         new_text: str,
+        protect_footnote_runs: bool = False,
     ) -> None:
         matched = visible_text[anchor_start:anchor_end]
         if matched != old_text:
@@ -337,6 +345,7 @@ class SimpleMarkupRenderer:
             anchor_end=anchor_end,
             old_text=old_text,
             new_text=new_text,
+            protect_footnote_runs=protect_footnote_runs,
         )
 
     # ------------------------------------------------------------------
@@ -356,6 +365,7 @@ class SimpleMarkupRenderer:
         anchor_end: int,
         old_text: str,
         new_text: str,
+        protect_footnote_runs: bool = False,
     ) -> None:
         """
         Markerar ändringen av styckets text [anchor_start, anchor_end):
@@ -376,6 +386,16 @@ class SimpleMarkupRenderer:
                 raise ProposalFailure("unsafe_span_run_content",
                                       "unsafe_span_run_content:noBreakHyphen", ("noBreakHyphen",))
             plan.segments = split
+
+        # The corrected footnote offsets may now reach runs previously
+        # rejected by the erroneous prefix mismatch. Reject opaque OOXML
+        # before any rewrite, just as in tracked mode. Non-footnote simple
+        # markup is outside the scope of this patch.
+        if protect_footnote_runs:
+            unsafe = unsafe_span_run_elements(plan.segments)
+            if unsafe:
+                raise ProposalFailure("unsafe_span_run_content",
+                                      "unsafe_span_run_content:" + ",".join(unsafe), unsafe)
 
         for segment in plan.segments:
             new_elements = []

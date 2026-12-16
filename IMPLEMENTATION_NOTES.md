@@ -91,3 +91,35 @@ The generated packages pass the automated structural and round-trip checks. Befo
   Replay run U's saved suggestions and original DOCX in a dev-only diagnostic
   run if they are available; otherwise collect new outcomes on the same
   report and explicitly distinguish the new model sample from run U.
+
+## Footnote anchor coordinates (patch 8B)
+
+- A frozen 8A replay on the same report, distinct from historical run U,
+  reported 55 accepted and planned, 46 applied and 9 rendering failures.
+  Four footnotes (proposal indices 52–55) failed `anchor_prefix_mismatch`;
+  the five paragraph failures were `unsafe_span_run_content`. Comparing the
+  source DOCX against the reported digest confirmed the same original.
+  Each of the four footnotes had one leading space stripped by extraction.
+- Extraction and footnote anchoring now share the exact descendant `w:t`
+  and `w:noBreakHyphen` projection in `JBGFootnoteText`. Leading/trailing
+  whitespace stays in the source; blank-only notes still do not enter the
+  structure and element IDs are unchanged. No synthesized paragraph
+  separators, tabs or line breaks are added to the source coordinates.
+- `verify_plan_prefix` is unchanged. No retry, relocation, relaxed matching,
+  change to quality guards or change to tracked-span safety. The existing
+  opaque-run inspection is shared with simple markup specifically for
+  footnotes, preventing newly reachable edits from discarding special Word
+  elements. It rejects the entire unsafe proposal before rewriting any run.
+- Nine regression tests cover untrimmed source, stable IDs, special spacing,
+  reference preservation, accept/reject text, right-to-left changes, stale
+  or ambiguous anchors, cross-paragraph changes and opaque OOXML in all
+  rendering modes. A separate four-proposal synthetic replay on the actual
+  report reproduced four prefix failures before the fix and four successful
+  insertions afterwards. Accept/reject text projections and special-node
+  counts were verified for all footnotes. No model calls were made.
+- Next: replay the same 55 accepted suggestions, with the original document,
+  mode and comments unchanged. Expect the four footnote anchor failures to
+  resolve or reveal another safety reason; keep all five unsafe paragraph
+  failures protected. The four-proposal probe is not a replay of the actual
+  55 accepted suggestions. Historical run U remains unverified. Manually
+  inspect the resulting Word document, especially footnotes and comments.

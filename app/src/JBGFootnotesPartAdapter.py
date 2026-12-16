@@ -10,8 +10,10 @@ except ModuleNotFoundError:
 
 try:
     from app.src.JBGTextAnchors import verify_plan_prefix
+    from app.src.JBGFootnoteText import iter_footnote_source_nodes
 except ModuleNotFoundError:
     from JBGTextAnchors import verify_plan_prefix
+    from JBGFootnoteText import iter_footnote_source_nodes
 
 try:
     from app.src.JBGDocxPackage import W_NS, NSMAP, DocxPackage
@@ -115,19 +117,17 @@ class FootnotesPartAdapter:
     def locate_editable_anchor(self, plan, model, paragraph_models):
         """Map the extractor's footnote offsets to actual editable nodes.
 
-        The extractor concatenates w:t and hard hyphens, not paragraph
-        separators or tabs. Never search again in individual paragraphs.
-        Reject anchors crossing unsupported content or paragraph boundaries.
+        Share the extractor's exact, untrimmed source stream. Never search
+        again in individual paragraphs or strip whitespace from either side
+        of the prefix check. Reject unsupported content/paragraph boundaries.
         """
         source_parts = []
         source_nodes = []
         cursor = 0
-        for node in model.footnote_element.iter(f"{{{W_NS}}}t", f"{{{W_NS}}}noBreakHyphen"):
-            text = "-" if node.tag == f"{{{W_NS}}}noBreakHyphen" else (node.text or "")
-            if text:
-                source_parts.append(text)
-                source_nodes.append((node, cursor, cursor + len(text)))
-                cursor += len(text)
+        for node, text in iter_footnote_source_nodes(model.footnote_element):
+            source_parts.append(text)
+            source_nodes.append((node, cursor, cursor + len(text)))
+            cursor += len(text)
         verify_plan_prefix(plan, "".join(source_parts))
         start, end = plan.anchor.start, plan.anchor.end
         covered = [(node, a, b) for node, a, b in source_nodes if a < end and start < b]

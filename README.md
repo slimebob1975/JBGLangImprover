@@ -281,6 +281,13 @@ the tag names for an unsafe span. Raw exception messages are not emitted by
 these per-proposal log entries. The summary follows the existing debug-data
 retention rules; no new output file or model call is needed.
 
+Footnote anchors use the same untrimmed source-text projection at extraction
+and rendering: descendant `w:t` text and hard hyphens, in XML order. Whitespace
+is only stripped for the blank-note exclusion test. The exact prefix and
+editable-paragraph checks still apply; opaque runs remain protected (including
+simple markup in footnotes). Re-extract the original DOCX when replaying saved
+accepted proposals rather than reusing an old trimmed structure.
+
 ---
 
 ## Data handling and retention

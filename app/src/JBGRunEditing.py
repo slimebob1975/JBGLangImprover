@@ -225,6 +225,27 @@ def plan_span_edit(paragraph, first_node, last_node, anchor_start: int, anchor_e
     return SpanPlan(segments=segments, actual_old=actual_old)
 
 
+def unsafe_span_run_elements(segments):
+    """Name non-text run children the span writer would silently discard.
+
+    Plain tabs and line breaks are reproducible; a break with attributes
+    (for example a page break) is not. Run properties are cloned.
+    Never include document text or field contents in the diagnostic.
+    """
+    allowed = {f"{{{W_NS}}}rPr", f"{{{W_NS}}}t", f"{{{W_NS}}}tab",
+               f"{{{W_NS}}}br", f"{{{W_NS}}}cr"}
+    unsafe = set()
+    for segment in segments:
+        for run in segment.runs:
+            for child in run:
+                if child.tag not in allowed or (
+                    child.tag in {f"{{{W_NS}}}tab", f"{{{W_NS}}}br", f"{{{W_NS}}}cr"}
+                    and (child.attrib or len(child))
+                ):
+                    unsafe.add(etree.QName(child).localname)
+    return tuple(sorted(unsafe))
+
+
 def replace_runs(segment: SpanSegment, new_elements: list[etree._Element]) -> None:
     """Ersätter delens textbitar med nya element på samma plats i behållaren."""
     container = segment.container

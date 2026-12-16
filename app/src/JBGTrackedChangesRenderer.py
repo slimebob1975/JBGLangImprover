@@ -16,13 +16,19 @@ except ModuleNotFoundError:
 try:
     from app.src.JBGDocxPackage import W_NS, DocxPackage
     from app.src.JBGDataRetention import loggable_text
-    from app.src.JBGRunEditing import SpanSegment, append_visible_text, plan_span_edit, replace_runs, split_at_unchanged_hard_hyphens
+    from app.src.JBGRunEditing import (
+        SpanSegment, append_visible_text, plan_span_edit,
+        replace_runs, split_at_unchanged_hard_hyphens, unsafe_span_run_elements,
+    )
     from app.src.JBGRevisionIds import max_revision_id
     from app.src.JBGTokenDiffEngine import TokenDiffEngine
 except ModuleNotFoundError:
     from JBGDocxPackage import W_NS, DocxPackage
     from JBGDataRetention import loggable_text
-    from JBGRunEditing import SpanSegment, append_visible_text, plan_span_edit, replace_runs, split_at_unchanged_hard_hyphens
+    from JBGRunEditing import (
+        SpanSegment, append_visible_text, plan_span_edit,
+        replace_runs, split_at_unchanged_hard_hyphens, unsafe_span_run_elements,
+    )
     from JBGRevisionIds import max_revision_id
     from JBGTokenDiffEngine import TokenDiffEngine
 
@@ -1066,26 +1072,8 @@ class TrackedChangesRenderer:
                                       first_run=run, last_run=run))
         return pieces
 
-    @staticmethod
-    def _unsafe_span_run_elements(segments):
-        """Name non-text run children the span writer would silently discard.
-
-        Plain tabs and line breaks are reproducible; a break with attributes
-        (for example a page break) is not. Run properties are cloned.
-        Never include document text or field contents in the diagnostic.
-        """
-        allowed = {f"{{{W_NS}}}rPr", f"{{{W_NS}}}t", f"{{{W_NS}}}tab",
-                   f"{{{W_NS}}}br", f"{{{W_NS}}}cr"}
-        unsafe = set()
-        for segment in segments:
-            for run in segment.runs:
-                for child in run:
-                    if child.tag not in allowed or (
-                        child.tag in {f"{{{W_NS}}}tab", f"{{{W_NS}}}br", f"{{{W_NS}}}cr"}
-                        and (child.attrib or len(child))
-                    ):
-                        unsafe.add(etree.QName(child).localname)
-        return tuple(sorted(unsafe))
+    # Preserve the existing entry point and the exact safety policy.
+    _unsafe_span_run_elements = staticmethod(unsafe_span_run_elements)
 
     @staticmethod
     def _word_run_safety_reason(paragraph, segment, old_text, new_text):
