@@ -449,11 +449,32 @@ if accidentally tracked. Configuration templates are allowed. This is
 a path-based guard, not a general secret-content scanner. The file set is
 deterministic; build metadata intentionally contains the current build time.
 
-The deploy job downloads the artifact to its own unique temporary
-directory, checks ZIP integrity and passes that exact ZIP to Azure.
-It does not unpack the release into the runner's checkout. The existing
-Azure identity, secret references, app and dev/prod slots are unchanged.
-Tests run during the build, not in Azure's `startup.sh`.
+The build publishes the SHA-256 digest of its completed release ZIP as a
+job output. The deploy job downloads the artifact to its own unique
+temporary directory, requires a valid matching digest and verifies ZIP
+integrity before Azure login. A missing, empty, corrupt or substituted ZIP
+stops deployment. The verified ZIP is passed directly to Azure without
+unpacking it into the runner's checkout. The existing Azure identity,
+secret references, app and dev/prod slots are unchanged. Tests run during
+the build, not in Azure's `startup.sh`.
+
+Both workflows use checkout v5, setup-python v6, upload-artifact v6 and
+download-artifact v7 (Node 24 actions; self-hosted runner 2.327.1 or later
+required). Runner 2.338.2 was verified in the service's run logs; the same
+host successfully ran these versions for the sister service. Azure login
+remains v2 with managed identity, and webapps-deploy remains v3. No
+application Node.js toolchain is introduced.
+
+Release regression tests parse the workflow YAML (PyYAML is an explicit
+test dependency), check triggers, gates, artifact handoff and Azure
+settings, and verify exact archive contents and build metadata. On Linux
+with the runner shell tools, they also execute the actual Bash steps in
+disposable checkouts with stubbed venv/pip/pytest and artifact transfer
+but real Git, packaging, digest and ZIP checks. These two shell execution
+tests are skipped on Windows; the native PowerShell startup execution
+test runs there instead. Neither test deploys, installs dependencies or
+starts the actual service. Verify the real Actions/Azure run on dev
+before promoting to prod.
 
 ---
 

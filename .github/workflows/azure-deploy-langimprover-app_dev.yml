@@ -15,14 +15,16 @@ jobs:
     runs-on: self-hosted
     permissions:
       contents: read #This is required for actions/checkout
+    outputs:
+      release_sha256: ${{ steps.package-release.outputs.sha256 }}
 
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
         with:
           clean: true
 
       - name: Set up Python version
-        uses: actions/setup-python@v5
+        uses: actions/setup-python@v6
         with:
           python-version: '3.13'
 
@@ -46,11 +48,15 @@ jobs:
 
       # Package only the tested Git commit plus fresh build metadata.
       - name: Write build info and package tested commit
+        id: package-release
         shell: bash
-        run: '"$BUILD_DIR/venv/bin/python" -m scripts.package_release dev "$BUILD_DIR/release.zip"'
+        run: |
+          "$BUILD_DIR/venv/bin/python" -m scripts.package_release dev "$BUILD_DIR/release.zip"
+          release_sha256="$(sha256sum "$BUILD_DIR/release.zip")"
+          printf 'sha256=%s\n' "${release_sha256%% *}" >> "$GITHUB_OUTPUT"
 
       - name: Upload artifact for deployment jobs
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v6
         with:
           name: python-app
           path: ${{ env.BUILD_DIR }}/release.zip
@@ -73,15 +79,29 @@ jobs:
           printf 'DEPLOY_DIR=%s\n' "$deploy_dir" >> "$GITHUB_ENV"
 
       - name: Download artifact from build job
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@v7
         with:
           name: python-app
           path: ${{ env.DEPLOY_DIR }}
 
       - name: Verify downloaded release ZIP
         shell: bash
+        env:
+          EXPECTED_RELEASE_SHA256: ${{ needs.build.outputs.release_sha256 }}
         run: |
-          test -s "$DEPLOY_DIR/release.zip"
+          if ! test -s "$DEPLOY_DIR/release.zip"; then
+            echo "Release ZIP is missing or empty" >&2
+            exit 1
+          fi
+          if ! [[ "$EXPECTED_RELEASE_SHA256" =~ ^[0-9a-f]{64}$ ]]; then
+            echo "Missing or invalid build SHA-256" >&2
+            exit 1
+          fi
+          actual_sha256="$(sha256sum "$DEPLOY_DIR/release.zip")"
+          if ! test "${actual_sha256%% *}" = "$EXPECTED_RELEASE_SHA256"; then
+            echo "Downloaded release SHA-256 does not match the build" >&2
+            exit 1
+          fi
           unzip -tq "$DEPLOY_DIR/release.zip"
 
       - name: Login to Azure

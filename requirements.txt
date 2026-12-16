@@ -11,3 +11,4 @@ uvicorn[standard]
 thefuzz
 opentelemetry-instrumentation-fastapi
 pytest
+PyYAML

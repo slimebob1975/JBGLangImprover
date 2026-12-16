@@ -11,6 +11,8 @@ import unittest
 import venv
 from pathlib import Path
 
+import yaml
+
 ROOT = Path(__file__).resolve().parents[1]
 TEMPLATE = ROOT / "start_local_service_template.ps1"
 
@@ -231,46 +233,82 @@ sys.exit(19 if os.environ["JBG_STARTUP_FAIL_STEP"] == step else 0)
         self._assert_steps(run, records, [])
 
 
+def load_workflow(environment):
+    path = ROOT / ".github" / "workflows" / f"azure-deploy-langimprover-app_{environment}.yml"
+    # BaseLoader preserves GitHub's "on" key and scalar strings.
+    return yaml.load(path.read_text(encoding="utf-8"), Loader=yaml.BaseLoader)
+
+
 class DeploymentTestGateTests(unittest.TestCase):
     def test_both_workflows_require_full_suite_before_packaging_and_deploy(self):
         for environment in ("dev", "prod"):
             with self.subTest(environment=environment):
-                path = ROOT / ".github" / "workflows" / f"azure-deploy-langimprover-app_{environment}.yml"
-                workflow = path.read_text(encoding="utf-8")
-                commands = [
-                    "python-version: '3.13'",
-                    'python -m venv "$build_dir/venv"',
-                    '"$BUILD_DIR/venv/bin/python" -m pip install -r requirements.txt',
+                workflow = load_workflow(environment)
+                self.assertEqual(workflow["on"], {"push": {"branches": [environment]}, "workflow_dispatch": ""})
+                self.assertEqual(set(workflow["jobs"]), {"build", "deploy"})
+                build, deploy = (workflow["jobs"][job] for job in ("build", "deploy"))
+                self.assertEqual(deploy["needs"], "build")
+                self.assertEqual(build["permissions"], {"contents": "read"})
+                self.assertEqual(deploy["permissions"], {"contents": "read", "id-token": "write"})
+                self.assertEqual(deploy["environment"], {
+                    "name": "Production",
+                    "url": "${{ steps.deploy-to-webapp.outputs.webapp-url }}",
+                })
+                for job in (build, deploy):
+                    self.assertEqual(job["runs-on"], "self-hosted")
+                    for node in [job, *job["steps"]]:
+                        self.assertNotIn("if", node)
+                        self.assertNotIn("continue-on-error", node)
+                        if "run" in node:
+                            self.assertEqual(node["shell"], "bash")
+
+                self.assertEqual([step.get("uses", step.get("name")) for step in build["steps"]], [
+                    "actions/checkout@v5", "actions/setup-python@v6",
+                    "Create isolated build directory and virtual environment", "Install dependencies",
+                    "Run full isolated regression suite", "Write build info and package tested commit",
+                    "actions/upload-artifact@v6",
+                ])
+                checkout, setup, create, install, test, package, upload = build["steps"]
+                self.assertEqual(checkout["with"], {"clean": "true"})
+                self.assertEqual(setup["with"], {"python-version": "3.13"})
+                self.assertIn('mktemp -d "$RUNNER_TEMP/langimprover-build.XXXXXX"', create["run"])
+                self.assertIn('python -m venv "$build_dir/venv"', create["run"])
+                self.assertEqual(install["run"], '"$BUILD_DIR/venv/bin/python" -m pip install -r requirements.txt')
+                self.assertEqual(test["run"].splitlines(), [
                     'test "$(git rev-parse HEAD)" = "$GITHUB_SHA"',
                     "git diff --quiet HEAD --",
                     '"$BUILD_DIR/venv/bin/python" -m pytest -q',
-                    f'"$BUILD_DIR/venv/bin/python" -m scripts.package_release {environment}',
-                    "uses: actions/upload-artifact@",
-                    "needs: build",
-                    "uses: actions/download-artifact@",
-                    'unzip -tq "$DEPLOY_DIR/release.zip"',
-                    "uses: azure/login@v2",
-                    "uses: azure/webapps-deploy@v3",
-                ]
-                positions = [workflow.index(command) for command in commands]
-                self.assertEqual(positions, sorted(positions))
-                self.assertNotIn("continue-on-error:", workflow)
-                self.assertNotIn("always()", workflow)
-                self.assertNotIn("source venv/bin/activate", workflow)
-                self.assertNotIn("zip release.zip ./*", workflow)
-                self.assertNotIn("unzip -o release.zip", workflow)
-                self.assertIn('mktemp -d "$RUNNER_TEMP/langimprover-build.XXXXXX"', workflow)
-                self.assertIn('mktemp -d "$RUNNER_TEMP/langimprover-deploy.XXXXXX"', workflow)
-                self.assertIn("path: " + "$" + "{{ env.BUILD_DIR }}/release.zip", workflow)
-                self.assertIn("path: " + "$" + "{{ env.DEPLOY_DIR }}", workflow)
-                self.assertIn("package: " + "$" + "{{ env.DEPLOY_DIR }}/release.zip", workflow)
-                self.assertIn("if-no-files-found: error", workflow)
-                self.assertIn(f"branches:\n      - {environment}", workflow)
-                self.assertIn("auth-type: IDENTITY", workflow)
-                self.assertIn("tenant-id: " + "$" + "{{ secrets.AZURE_TENANT_ID }}", workflow)
-                self.assertIn("subscription-id: " + "$" + "{{ secrets.AZURE_SUBSCRIPTION_ID }}", workflow)
-                self.assertIn("app-name: 'app-iaf-langimprover'", workflow)
-                self.assertIn(f"slot-name: '{environment}'", workflow)
+                ])
+                self.assertEqual(package["id"], "package-release")
+                self.assertEqual(package["run"].splitlines(), [
+                    f'"$BUILD_DIR/venv/bin/python" -m scripts.package_release {environment} "$BUILD_DIR/release.zip"',
+                    'release_sha256="$(sha256sum "$BUILD_DIR/release.zip")"',
+                    'printf \'sha256=%s\\n\' "${release_sha256%% *}" >> "$GITHUB_OUTPUT"',
+                ])
+                self.assertEqual(build["outputs"], {"release_sha256": "${{ steps.package-release.outputs.sha256 }}"})
+                self.assertEqual(upload["with"], {
+                    "name": "python-app", "path": "${{ env.BUILD_DIR }}/release.zip", "if-no-files-found": "error",
+                })
+
+                self.assertEqual([step.get("uses", step.get("name")) for step in deploy["steps"]], [
+                    "Create isolated deployment directory", "actions/download-artifact@v7",
+                    "Verify downloaded release ZIP", "azure/login@v2", "azure/webapps-deploy@v3",
+                ])
+                create, download, verify, login, release = deploy["steps"]
+                self.assertIn('mktemp -d "$RUNNER_TEMP/langimprover-deploy.XXXXXX"', create["run"])
+                self.assertEqual(download["with"], {"name": "python-app", "path": "${{ env.DEPLOY_DIR }}"})
+                self.assertEqual(verify["env"], {"EXPECTED_RELEASE_SHA256": "${{ needs.build.outputs.release_sha256 }}"})
+                self.assertIn('sha256sum "$DEPLOY_DIR/release.zip"', verify["run"])
+                self.assertIn('unzip -tq "$DEPLOY_DIR/release.zip"', verify["run"])
+                self.assertEqual(login["with"], {
+                    "auth-type": "IDENTITY", "tenant-id": "${{ secrets.AZURE_TENANT_ID }}",
+                    "subscription-id": "${{ secrets.AZURE_SUBSCRIPTION_ID }}",
+                })
+                self.assertEqual(release["id"], "deploy-to-webapp")
+                self.assertEqual(release["with"], {
+                    "app-name": "app-iaf-langimprover", "slot-name": environment,
+                    "package": "${{ env.DEPLOY_DIR }}/release.zip",
+                })
         self.assertNotIn("pytest", (ROOT / "startup.sh").read_text(encoding="utf-8"))
 
 

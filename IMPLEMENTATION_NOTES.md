@@ -248,3 +248,51 @@ replay summaries identify version 1.2.0 and the then-current 8A commit.
   stayed untouched. Simulated pip/pytest failures stopped packaging and
   corrupt download ZIPs failed the pre-deployment check. This was not an
   execution of the GitHub Actions runner or Azure deployment.
+
+## Patch 9D – Actions upgrades and executable release regression tests
+
+- The maintainer reported that the full pytest suite passed after 9C.
+  Patch 9C was committed and pushed as f5a92f2 before this patch.
+- The dev/prod workflows now use actions/checkout@v5,
+  actions/setup-python@v6, actions/upload-artifact@v6 and
+  actions/download-artifact@v7, the versions already used by the sister
+  service. These Node 24 actions require runner 2.327.1 or later.
+  Klarspråkshjälpen's [dev run](https://github.com/slimebob1975/JBGLangImprover/actions/runs/49802533003)
+  on 16 Dec 2026 used runner 2.338.2. The sister service's successful
+  [dev](https://github.com/slimebob1975/JBGtranscription/actions/runs/49787974624)
+  and [prod](https://github.com/slimebob1975/JBGtranscription/actions/runs/49787974038)
+  runs on that date used the same host, runner version and four upgraded
+  actions. This verifies compatibility evidence, not execution of the
+  adapted Klarspråkshjälpen workflows.
+- Preserve azure/login@v2 and its IDENTITY authentication, secret
+  references, azure/webapps-deploy@v3, triggers, runner label, Python
+  version, permissions, environment and deployment targets. Azure Login's
+  older Node runtime warning remains a separate compatibility decision;
+  no OIDC conversion or application Node.js toolchain is introduced.
+- To strengthen the 9C artifact handoff, the build outputs the SHA-256 of
+  the completed ZIP. Deploy requires a nonempty ZIP, a valid matching
+  build digest and successful unzip integrity verification before Azure
+  login. A different but otherwise valid ZIP is rejected. This checks
+  artifact identity/integrity; it is not an independent authenticity
+  signature. The packager itself is unchanged.
+- Replace text-only workflow checks with parsed YAML assertions (PyYAML
+  is explicitly listed in requirements.txt). The tests protect the exact
+  action versions, ordering, success-only gates, digest handoff and Azure
+  settings. The existing PowerShell and archive regression tests remain.
+  New Linux shell execution tests run the YAML's Bash steps in isolated
+  temporary checkouts with stubbed venv, pip, pytest and artifact transfer
+  but real Git, package generation, digest and ZIP verification. Both
+  environments cover successful packaging/download, venv/pip/test
+  failures, tracked changes during tests, missing/empty/corrupt ZIPs,
+  missing/invalid digests and substituted valid ZIPs. No external actions,
+  package installation, real service data, model calls or Azure access
+  occur in these tests.
+- Local offline verification: 330 unittest cases passed; the Windows
+  PowerShell execution test was skipped. The same offline dependency
+  substitution as 9C was used for the broader suite; the new release
+  tests do not require that substitution. Both Linux shell cases passed.
+  Full pytest must still pass in the project virtual environment, where
+  the two Linux-specific shell tests are intentionally skipped on Windows.
+  The adapted workflows must still succeed in GitHub Actions on dev before
+  any production rollout. No application or startup changes; VERSION
+  remains 1.2.1.
