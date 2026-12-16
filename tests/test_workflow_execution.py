@@ -10,6 +10,7 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 from zipfile import ZipFile
 
 from tests.test_release_automation import ROOT, load_workflow
@@ -18,13 +19,59 @@ from tests.test_release_automation import ROOT, load_workflow
 TOOLS = ("bash", "git", "mktemp", "sha256sum", "unzip")
 
 
+def _toolchain_environment():
+    # setup-python's Linux interpreter may depend on its library directory.
+    # Carry only the tool search paths, never the entire runner environment.
+    return {key: os.environ[key] for key in ("PATH", "LD_LIBRARY_PATH")
+            if key in os.environ}
+
+
+def _workflow_temporary_directory():
+    # CI runs executable fixtures. Use a private child of the runner's temp
+    # directory (the same filesystem as its build venv), not a potentially
+    # noexec system temp directory. Never clean the parent.
+    return tempfile.TemporaryDirectory(
+        prefix="jbg-workflow-test-", dir=os.environ.get("RUNNER_TEMP") or None,
+    )
+
+
+class WorkflowHarnessTests(unittest.TestCase):
+    def test_only_toolchain_paths_are_inherited(self):
+        with mock.patch.dict(os.environ, {
+            "PATH": "/test/bin", "LD_LIBRARY_PATH": "/test/python/lib",
+            "PYTHONPATH": "/other/modules", "GITHUB_TOKEN": "dummy-token",
+            "OPENAI_API_KEY": "dummy-key", "GIT_CONFIG_GLOBAL": "/other/config",
+            "GITHUB_ENV": "/other/env", "GITHUB_OUTPUT": "/other/output",
+            "RUNNER_TEMP": "/other/temp", "LD_PRELOAD": "/other/library.so",
+        }, clear=True):
+            self.assertEqual(_toolchain_environment(), {
+                "PATH": "/test/bin", "LD_LIBRARY_PATH": "/test/python/lib",
+            })
+        with mock.patch.dict(os.environ, {"PATH": "/test/bin"}, clear=True):
+            self.assertEqual(_toolchain_environment(), {"PATH": "/test/bin"})
+
+    def test_runner_temp_contains_only_a_test_owned_child(self):
+        with tempfile.TemporaryDirectory(prefix="jbg-runner-parent-") as directory:
+            parent = Path(directory).resolve()
+            sentinel = parent / "existing-file"
+            sentinel.write_bytes(b"untouched")
+            with mock.patch.dict(os.environ, {"RUNNER_TEMP": str(parent)}):
+                with _workflow_temporary_directory() as tmp:
+                    child = Path(tmp).resolve()
+                    self.assertEqual(child.parent, parent)
+                    (child / "test-file").touch()
+                self.assertFalse(child.exists())
+            self.assertEqual(list(parent.iterdir()), [sentinel])
+            self.assertEqual(sentinel.read_bytes(), b"untouched")
+
+
 @unittest.skipUnless(
     sys.platform.startswith("linux") and all(shutil.which(tool) for tool in TOOLS),
     "Linux runner shell tools required for workflow execution tests",
 )
 class WorkflowExecutionTests(unittest.TestCase):
     def setUp(self):
-        temporary = tempfile.TemporaryDirectory(prefix="jbg-workflow-test-")
+        temporary = _workflow_temporary_directory()
         self.addCleanup(temporary.cleanup)
         self.root = Path(temporary.name).resolve()
         self.repo = self.root / "isolated checkout"
@@ -47,7 +94,7 @@ class WorkflowExecutionTests(unittest.TestCase):
         config = self.root / "empty-gitconfig"
         config.touch()
         self.env = {
-            "PATH": os.environ["PATH"], "HOME": str(self.root),
+            **_toolchain_environment(), "HOME": str(self.root),
             "LANG": "C.UTF-8", "GIT_CONFIG_NOSYSTEM": "1",
             "GIT_CONFIG_GLOBAL": str(config), "GIT_ALLOW_PROTOCOL": "file",
             "GIT_TERMINAL_PROMPT": "0", "RUNNER_TEMP": str(self.runner),
@@ -132,6 +179,13 @@ elif step not in ("pip", "pytest"):
             run = self._shell(step, env)
             if run.returncode:
                 break
+        # A failed interpreter/launcher may never write a log. Report the
+        # actual shell failure, rather than masking it with FileNotFoundError.
+        self.assertTrue(
+            self.log.is_file(),
+            f"Test Python launcher did not write its log in {step['name']!r} "
+            f"(exit {run.returncode}).\n{run.stdout}\n{run.stderr}",
+        )
         records = [json.loads(line) for line in self.log.read_text(encoding="utf-8").splitlines()]
         return run, env, records
 
@@ -206,8 +260,23 @@ elif step not in ("pip", "pytest"):
             ):
                 with self.subTest(environment=environment, failure=failure):
                     run, env, records = self._build(environment, failure=failure)
-                    self.assertNotEqual(run.returncode, 0)
-                    self.assertEqual(records, expected)
+                    self.assertEqual(run.returncode, 1 if failure == "dirty" else 42,
+                                     run.stdout + run.stderr)
+                    self.assertEqual(records, expected, run.stdout + run.stderr)
+                    if failure == "dirty":
+                        self.assertIn("Tracked files differ from the tested Git commit", run.stderr)
                     self.assertFalse((Path(env["BUILD_DIR"]) / "release.zip").exists())
                     self.assertEqual(self.output_file.read_text(), "")
                     self._git("restore", "app/main.py")
+
+        # An interpreter startup failure is different from the simulated
+        # venv/pip/pytest failures: the shim has not reached Python at all.
+        # Fail explicitly and expose the original diagnostic.
+        with self.subTest(failure="launcher"):
+            launcher = Path(self.env["JBG_TEST_LAUNCHER"])
+            launcher.write_text(
+                "#!/bin/sh\nprintf '%s\\n' 'fixture launcher unavailable' >&2\nexit 127\n",
+                encoding="utf-8",
+            )
+            with self.assertRaisesRegex(AssertionError, "fixture launcher unavailable"):
+                self._build("dev")

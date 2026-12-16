@@ -350,3 +350,51 @@ recorded in 9D support the action upgrades but do not establish that
 Klarspråkshjälpen's adapted workflow has deployed successfully. Azure
 Login v2's older runtime warning remains a separate compatibility
 decision. No production deployment is part of 9E.
+
+
+## Patch 9E.1 – Linux runner test-harness compatibility (1.2.2)
+
+- The maintainer reported that the 9E Windows suite passed. Version 1.2.2
+  was merged to dev as bc3c90e2b982f69df8f8b6ccb559d00ae956a2be.
+  [Dev run 49826709717](https://github.com/slimebob1975/JBGLangImprover/actions/runs/49826709717)
+  succeeded at checkout, Python setup, venv creation and dependency
+  installation but failed the regression gate (550 passed, 1 skipped,
+  217 subtests passed, 10 subtest failures). All ten failures came from
+  the two Linux workflow execution tests reading a missing
+  commands.jsonl fixture log. Packaging/upload were skipped and the
+  deploy job was skipped. The previous deployed service was not replaced
+  by this run.
+- The observed runner environment included LD_LIBRARY_PATH pointing to
+  setup-python's Python 3.13.8 library directory. The test harness created
+  a deliberately restricted subprocess environment but omitted this
+  toolchain path, which can prevent the Python launcher from starting.
+  The original assertion hid the underlying shell error by immediately
+  reading the nonexistent log. This is the strongly supported probable
+  cause, not a directly captured linker error from the actual runner.
+  A local executable linked against a private shared library and
+  forwarding to Python reproduced all ten missing-log failures with
+  the 9E fixture; both existing Linux execution tests passed after the
+  correction with that same executable and library path.
+- Preserve PATH and LD_LIBRARY_PATH only (no general environment copy,
+  credentials, original Git configuration, LD_PRELOAD or PYTHONPATH).
+  When RUNNER_TEMP is provided, create a unique test-owned child there
+  for executable fixtures, avoiding potentially non-executable system
+  temporary mounts. Delete only that child. On other Linux environments
+  fall back to the normal temporary-directory mechanism.
+- If the launcher never writes its log, report the failed step, exit code
+  and captured shell output. Keep the existing fail-closed gate; negative
+  tests now also check exact exit codes and the dirty-tree error. Two
+  platform-independent regression tests cover environment allowlisting
+  and parent-directory preservation; an additional Linux subtest covers
+  the launcher-error diagnostic. The same two Linux-only execution
+  tests are expected to skip on Windows.
+- No changes to application, package_release.py, Azure workflows, startup,
+  requirements or VERSION. Version 1.2.2 remains the pending release.
+  Real GitHub Actions validation and the dev smoke test remain required.
+- Local checks after 9E.1: both Linux execution tests passed with the
+  shared-library launcher reproducer; 15 release automation/archive
+  tests passed with system Python 3.13.5 (one Windows-native skip).
+  The broader offline run passed 332 unittest cases with one Windows
+  skip, using the same dependency substitution and scope as 9E. Full
+  pytest on the maintainer's Windows machine and the real runner is
+  still required.

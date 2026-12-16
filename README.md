@@ -485,9 +485,15 @@ test dependency), check triggers, gates, artifact handoff and Azure
 settings, and verify exact archive contents and build metadata. On Linux
 with the runner shell tools, they also execute the actual Bash steps in
 disposable checkouts with stubbed venv/pip/pytest and artifact transfer
-but real Git, packaging, digest and ZIP checks. These two shell execution
-tests are skipped on Windows; the native PowerShell startup execution
-test runs there instead. Neither test deploys, installs dependencies or
+but real Git, packaging, digest and ZIP checks. The executable fixture
+uses a private child of RUNNER_TEMP when available; only PATH and
+LD_LIBRARY_PATH are inherited from the toolchain. It supplies its own
+Git configuration, environment, runner paths and command files, with no
+inherited credentials or Python startup hooks. A missing command log
+fails explicitly with the captured shell diagnostics. These two shell
+execution tests are skipped on Windows; the native PowerShell startup
+execution test runs there instead. The environment and temporary-directory
+isolation tests run on both platforms. Neither test deploys, installs dependencies or
 starts the actual service. Verify the real Actions/Azure run on dev
 before promoting to prod.
 
@@ -524,9 +530,11 @@ before promoting to prod.
    update; do not trigger another deployment solely to tick that item.
    Production promotion requires a separate decision.
 
-The 9E patch itself changes only release documentation and `VERSION`.
-It does not trigger a deployment; the above gates remain pending until
-the corresponding tests and dev run are actually performed.
+The 9E patch changes only release documentation and `VERSION`.
+The first dev build at `bc3c90e` stopped at the Linux workflow regression
+tests before packaging/deployment; 9E.1 corrects the test harness without
+changing the workflow gates, application or 1.2.2 version. Dev acceptance
+remains pending until the corrected run and smoke test pass.
 
 ---
 

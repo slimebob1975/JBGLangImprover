@@ -2,8 +2,10 @@
 
 ## Release status and next development cycles (priority order)
 
-Release baseline: 1.2.1 on `dev` (`b751645`). Version 1.2.2 is prepared on
-the feature branch; the dev deployment and smoke test remain open. The
+The last successful dev deployment was 1.2.1 (`b751645`). Version 1.2.2
+was merged to `dev` (`bc3c90e`), but the first dev build failed in the
+Linux workflow test harness before packaging or deployment. Dev release
+acceptance remains open. The
 stability cycle was informed by comparison with the sister service
 JBGtranscription (Transkriberingshjälpen), version 1.3.0, on 2026-12-16.
 Keep the two codebases, application identities, deployment settings and
@@ -48,14 +50,23 @@ for evidence and limitations.
   Windows startup, archive and Linux shell regressions cover positive
   and negative paths. SHA-256 and ZIP checks stop a missing, invalid or
   substituted artifact before Azure login. The 9D Windows pytest and
-  offline Linux results are recorded above; adapted Azure execution
-  is still pending.
+  offline Linux results are recorded above; actual CI verification
+  requires the 9E.1 runner-harness correction below.
 - [x] **9E – Release documentation and VERSION 1.2.2.**
   Update README, IMPLEMENTATION_NOTES and this status; prepare the
   version-only release with no application, test or workflow changes.
-- [ ] **9E – Dev release acceptance (after applying 9E).**
-  Rerun the complete pytest suite, review skips, commit and merge to
-  `dev`. Verify that the GitHub Actions run for the exact merged commit
+- [ ] **9E.1 – Linux runner test-harness compatibility.**
+  The first dev run failed because the workflow test launcher did not
+  produce its command log. The runner's Python toolchain sets
+  LD_LIBRARY_PATH, which the fixture previously discarded; a local
+  shared-library launcher reproduced all ten subtest failures. Preserve
+  only the toolchain search paths, use a test-owned child of RUNNER_TEMP
+  when available, and report the original launcher error on failure.
+  Keep all build, regression, archive, hash and deployment gates intact.
+  Rerun the full suite and verify on the actual runner.
+- [ ] **9E – Dev release acceptance (after applying 9E.1).**
+  Rerun the complete pytest suite, review skips, commit and merge the
+  correction to `dev`. Verify that the GitHub Actions run for the exact merged commit
   passes the build (including both Linux-specific workflow tests), artifact
   verification and Azure deploy. Check `/healthz`, `/config`, the GUI
   version/commit and a smoke test with a non-sensitive test DOCX and
