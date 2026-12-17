@@ -1378,7 +1378,7 @@ or deletion fails. Restart/storage loss can remove a result earlier.
 The unchanged one-hour original/diagnostic fallback and 30-day log
 policy remain.
 
-### Release gate and dev acceptance (pending)
+### Release gate and dev acceptance (original checklist)
 
 Follow the README 1.2.5 checklist before and after the merge. Run the
 full local pytest suite with skip reasons, optional Node regression,
@@ -1389,3 +1389,35 @@ run including packaging/digest and Azure Login/OneDeploy, /healthz,
 /config and deployed GUI/Word repeat download. Record actual observed
 results and the exact dev SHA/run URL before deleting the feature
 branch. Production promotion is not authorized by patch 13D.
+
+### 1.2.5 dev acceptance recorded (2026-12-17)
+
+The merge commit is `fb6e593298074fd4617ac354db51eda4956e2a87`
+(VERSION 1.2.5). [Actions run 50072521538](https://github.com/slimebob1975/JBGLangImprover/actions/runs/50072521538)
+completed both build and deploy successfully. The fresh Linux test gate
+reported 636 passed, one skipped (individual skip reason not printed),
+and 396 subtests passed. The archive contained 126 tracked files plus
+fresh build_info.json; artifact download, digest/ZIP verification,
+Azure Login v3.1.0 (system-assigned managed identity), and OneDeploy to
+dev succeeded, with no observed Node 20 deprecation warning.
+
+The maintainer confirmed the deployed version behaved as expected.
+13A–C local test and GUI approvals were previously recorded. Separate 13D
+Windows counts, exact health/config responses, Word build and observations
+for each offline-retry/expiry case were not supplied. These are not claimed
+as individually verified. Dev acceptance is closed on the reported and CI
+evidence; additional practical evaluation precedes a separate production
+promotion decision.
+
+### Documentation-only backlog cleanup and plan for patches 14–16
+
+Reconcile release history, the current retention/retry contracts and the
+implemented word-level rendering/global-review work. Prioritize proven
+local/global duplicate comments (G3.3b), then inventory and safe support
+for Word content controls/template boundaries, then targeted GUI usability
+informed by pilot feedback and the sister service. Patch 14 must prove
+that a relevant local correction actually rendered before suppressing a
+global error comment; preserve the comment whenever proof is missing.
+No runtime implementation, new dependency, workflow, prompt, VERSION or
+production change in this planning patch. Use a separate feature branch
+to avoid inadvertently redeploying dev while 1.2.5 is under evaluation.
