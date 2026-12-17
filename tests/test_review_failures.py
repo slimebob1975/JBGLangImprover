@@ -479,7 +479,7 @@ class RuntimeHttpFailureTests(unittest.TestCase):
         self.assertEqual(self.client.get(f"/download/{job_id}").status_code, 500)
 
     def test_legacy_or_failed_job_never_echoes_arbitrary_error_or_serves_stale_file(self):
-        job_id = "legacy-job"
+        job_id = "7ea016a3-4f16-4769-92b4-9cb975d55c9c"  # legacy job *data*, canonical upload ID
         self.main.jobs_lang[job_id] = {"done": True, "error": SECRET, "status": SECRET}
         (Path(self.main.RESULTS_DIR) / f"{job_id}.result.docx").write_bytes(self.docx)
         for endpoint in ("status", "download"):

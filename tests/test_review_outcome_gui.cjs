@@ -26,7 +26,8 @@ const failed = {
     reasons: [{phase: "local", code: "openai_key_rejected", message: "Nyckeln avvisades."}],
     stopped_by: {phase: "local", code: "openai_key_rejected"}
 };
-async function simulate(outcome, details, header = outcome) {
+const docxType = "application/vnd.openxmlformats-officedocument.wordprocessingml.document";
+async function simulate(outcome, details, header = outcome, options = {}) {
     const panel = {
         open: false, dataset: {}, opened: 0,
         showModal() {if (this.open) throw new Error("Duplicate dialog"); this.open = true; this.opened++;},
@@ -36,22 +37,37 @@ async function simulate(outcome, details, header = outcome) {
     const intro = {};
     const lines = [];
     const list = {replaceChildren(){lines.length = 0;}, append(item){lines.push(item.textContent);}};
-    const state = {downloads: [], statuses: [], requests: []};
+    const state = {downloads: [], statuses: [], requests: [], createdUrls: 0, revokedUrls: 0};
     const context = {
         setTimeout: resolve => resolve(),
         console: {error(){}, warn(){}},
-        fetch: async url => {
+        fetch: async (url, init) => {
             state.requests.push(url);
             if (url.startsWith("/status/")) return {
                 ok: outcome !== "failed",
                 json: async () => ({done: true, outcome, status: "Status", review_details: details,
                     ...(outcome === "failed" ? {error: "Nyckeln avvisades."} : {})})
             };
-            return {ok: true, headers: {get: name => name === "X-JBG-Review-Outcome"
-                ? header : "application/vnd.openxmlformats-officedocument.wordprocessingml.document"},
-                blob: async () => ({})};
+            assert.equal(init?.cache, "no-store");
+            const status = options.status ?? 200;
+            const headers = new Map(Object.entries({
+                "x-jbg-review-outcome": header,
+                "content-type": docxType,
+                "x-jbg-result-size": "123",
+                ...options.headers
+            }));
+            return {status, ok: status >= 200 && status < 300,
+                headers: {get: name => headers.get(name.toLowerCase()) ?? null,
+                    has: name => headers.has(name.toLowerCase())},
+                blob: async () => {
+                    if (options.blobError) throw new Error("interrupted private transfer");
+                    return {size: options.size ?? 123};
+                }};
         },
-        URL: {createObjectURL: () => "blob:test"},
+        URL: {
+            createObjectURL: () => {state.createdUrls++; return "blob:test";},
+            revokeObjectURL: () => {state.revokedUrls++;}
+        },
         document: {
             getElementById: name => ({reviewDetails: panel, reviewDetailsLines: list,
                 reviewDetailsTitle: title, reviewDetailsMessage: intro})[name],
@@ -107,5 +123,27 @@ async function simulate(outcome, details, header = outcome) {
     assert.equal(result.opened, 1);
     assert.equal(result.title, "Resultatfilen kunde inte hämtas");
     assert.ok(result.lines.some(line => line.includes("2 av 2 delar")));
-    console.log("7 GUI outcome regression cases passed");
+    assert.equal(result.createdUrls, 0);
+    for (const options of [
+        {status: 206}, {status: 202}, {status: 404}, {status: 500},
+        {headers: {"content-range": "bytes 0-122/999"}},
+        {headers: {"content-type": docxType + "-not-word"}},
+        {headers: {"content-type": "text/html"}},
+        {headers: {"x-jbg-result-size": null}},
+        {headers: {"x-jbg-result-size": "0"}},
+        {headers: {"x-jbg-result-size": "123.5"}},
+        {headers: {"x-jbg-result-size": "99999999999999999"}},
+        {size: 0}, {size: 122}, {size: 124}, {blobError: true}
+    ]) {
+        result = await simulate("complete", complete, "complete", options);
+        assert.equal(result.downloads.length, 0, JSON.stringify(options));
+        assert.equal(result.createdUrls, 0);
+        assert.equal(result.last.style, "status-error");
+        assert.equal(result.title, "Resultatfilen kunde inte hämtas");
+    }
+    result = await simulate("complete", complete, "complete", {headers: {"content-type": docxType + "; charset=binary"}});
+    assert.deepEqual(result.downloads, ["sample_klarspråkad.docx"]);
+    assert.equal(result.createdUrls, 1);
+    assert.equal(result.revokedUrls, 1);
+    console.log("23 GUI outcome/download regression cases passed");
 })().catch(error => {console.error(error); process.exitCode = 1;});

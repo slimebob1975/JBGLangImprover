@@ -1143,3 +1143,83 @@ credentials or disabling the test/integrity gates. Only after technical and
 practical approval clean up the feature branch. Production promotion remains
 separate. Subsequent work should investigate download retry and the privacy/
 retention contract before implementing it; no change to retention here.
+
+
+### Confirmed patch 12 dev maintenance
+
+The maintainer reported full local pytest passing with VERSION 1.2.4, then
+committed the six-file patch at `249d83e6e9d57c9c67e571303349d85b911ae170`
+and merged dev at `63cf3d6f5ec1e05a2fda41f2a72141b5f373ca72`.
+[Actions run 50055989779](https://github.com/slimebob1975/JBGLangImprover/actions/runs/50055989779)
+succeeded: 619 passed, 1 skipped (individual reason not printed), 360
+subtests, 125 tracked files plus build_info.json; digest/ZIP verified,
+Azure Login v3.1.0 resolved to a641126d1b8aa4d1fa005f4f92df94a3a4c4c906,
+CLI used the existing system-assigned managed identity, OneDeploy succeeded
+on the dev slot and the Node 20 deprecation warning was absent. Runner
+2.338.2. The maintainer approved moving on; exact individual health/config
+and GUI observations were not reported. No production deployment.
+
+## Patch 13A – Harden the full-result download contract
+
+### Investigation and approved direction (2026-12-17)
+
+Preparation source matches the entire dev tree at `63cf3d6` (tree
+`c84acf065b8ef26d6f2fc1aeec99098bc93d5225`, 125 tracked files).
+The sister service at `8a6dba09fecf922991527c5f16329e791792a82c`
+retains completed results and reuses a completed job in the open page.
+Klarspråkshjälpen previously uses FileResponse with background deletion;
+local isolated synthetic tests reproduced HTTP 200 for a complete file,
+deleted after the response, and HTTP 206 for Range bytes=0-31 (32 bytes,
+not a ZIP), which also deleted the whole file. A subsequent GET failed;
+unknown jobs returned an ambiguous HTTP 200 JSON error. A server-side
+response completion is not proof of receipt or saving by the browser.
+
+The maintainer approved 24-hour result retention, no deletion on regular
+download, no application-level encryption, and the sister service's manual
+repeat-download concept. The revised plan keeps original/diagnostic immediate
+deletion and one-hour abandoned-original fallback; only completed result
+files and sanitized companions will use the 24-hour period from publication.
+Access must not renew this period. No durable result/job browser storage,
+job history, acknowledgement protocol or new modellanrop. 13A addresses
+integrity first; 13B will change the retention contract and 13C the GUI.
+
+### Implementation and regression gate
+
+- Canonical UUID4 check before resolving result paths for status/download;
+  arbitrary Windows/POSIX path components are not accepted. The existing
+  unknown-job status polling contract (202) is unchanged.
+- All Range requests (including malformed/If-Range) return fixed HTTP 400
+  before file access; no 206 download or deletion is possible through this
+  endpoint. Known failed jobs keep safe 500 review reasons, including failed
+  outcome without an error string. Pending returns 202, unavailable/invalid
+  ID/mismatched or conflicting publication 404, invalid/incomplete ZIP 500.
+  Delivery failures use a fixed error catalogue and do not claim a new review
+  failure. Rejected requests do not delete files; no paths or raw exceptions
+  in the response. Both successful and error download responses have no-store
+  and Accept-Ranges none.
+- Check the published ZIP before transfer: a regular nonempty file, unique
+  member names, nonempty [Content_Types].xml, _rels/.rels and word/document.xml,
+  no encrypted required parts, per-member CRC and unchanged size/mtime/identity
+  during validation. No extraction/XML parsing; not a full OOXML schema or
+  Word-visibility check. CRC adds local read/decompression work. FileResponse
+  still streams the validated path; a concurrent cleanup during sending may
+  interrupt it, not a guarantee of filesystem stability through delivery.
+- Only full HTTP 200, exact DOCX media type, matching complete/partial outcome,
+  no Content-Range and matching positive integer X-JBG-Result-Size vs decoded
+  blob.size trigger the browser download. This does not verify the ultimate
+  OS save. Partial review still uses HTTP 200 and distinct suffix and warning.
+  Do not display raw exceptions, response bodies or job URLs on download errors.
+  Release object URLs after a short delay, not a persistent browser retry cache.
+- 13A retains immediate deletion after successful full server response and all
+  existing one-hour cleanup settings; it does not pretend a failed transfer
+  can always be retried yet. No model, Word rendering, dependency, workflow
+  or VERSION change (1.2.4).
+
+New focused isolated tests exercise full complete and partial packages with
+and without job memory, valid/malformed ranges, no-access guards, safe error
+responses, conflicting/missing/pending/failed results, corrupted ZIP/CRC and
+I/O failure, and unchanged immediate deletion. The Node mock-DOM tests exercise
+HTTP status/media-type/outcome/size mismatch, interrupted body, correct full
+results and object URL release. Run full pytest and Node GUI tests (where
+available) before committing; use a local non-sensitive DOCX for practical
+normal download if possible. No merge to dev until 13D; retain feature branch.

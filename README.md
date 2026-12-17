@@ -438,6 +438,30 @@ attachment, not a guarantee of how every Word version displays comments.
 
 ## Data handling and retention
 
+### Download contract (13A)
+
+Only a full HTTP 200 response with the exact DOCX media type, a known
+complete/partial outcome and the application byte count (`X-JBG-Result-Size`)
+is a result download. The server validates the published ZIP (unique member
+names, required nonempty Word parts, CRC of every member) without extraction
+or document XML parsing; this is package integrity, not a complete Word schema
+validation. The frontend compares the decoded blob size with the declared byte
+count before initiating the browser download. It cannot confirm saving to disk.
+Range requests are rejected (400) before accessing files, including requests
+with If-Range. `Cache-Control: no-store` and `Accept-Ranges: none` apply to
+all download responses. Pending results return 202; unavailable, malformed-ID
+or ambiguous/mismatched results return 404; invalid packages return 500 with
+a fixed delivery error. Known failed jobs retain their safe review error.
+Only canonical UUID4 IDs are resolved to result paths. Unknown-job status
+polling remains unchanged. Partial *review* results still use full HTTP 200
+DOCX transfers and retain their distinct outcome and filename; they are not
+HTTP 206 byte transfers. Rejected requests do not delete any result.
+
+13A retains the current deletion after a successful full response and the
+one-hour fallback cleanup. The agreed 24-hour result-only retention and
+manual retry are planned for 13B/C, not yet implemented. A browser-side
+transfer failure may still leave the result unavailable until 13B.
+
 | What | Kept |
 |---|---|
 | The uploaded Word file and its JSON files | deleted as soon as the run is finished, also after an error |
@@ -644,8 +668,9 @@ prepares Azure Login v3.1.0 (immutable upstream release using Node 24),
 with the existing system-assigned managed identity (`auth-type: IDENTITY`).
 The tenant/subscription inputs, permissions and deployment targets remain
 unchanged; there is no OIDC or client-ID migration. Webapps-deploy remains
-v3. No application Node.js toolchain is introduced. Actual dev verification
-of the upgraded login action is required before accepting patch 12.
+v3. No application Node.js toolchain is introduced. The upgraded login action passed in dev at `63cf3d6`: Azure Login resolved
+v3.1.0, used system-assigned managed identity and deployed successfully
+without the previous Node 20 deprecation warning.
 
 Release regression tests parse the workflow YAML (PyYAML is an explicit
 test dependency), check triggers, gates, artifact handoff and Azure

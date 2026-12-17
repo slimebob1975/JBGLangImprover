@@ -172,7 +172,9 @@ class AppRetentionTests(unittest.TestCase):
         with isolated_app() as inner, TestClient(inner.app) as client:
             self.assertEqual(inner.jobs_lang, {})
             self.assertEqual(client.get("/status/existing").status_code, 202)
-            self.assertEqual(client.get("/download/existing").json(), {"error": "Result not found yet"})
+            response = client.get("/download/existing")
+            self.assertEqual(response.status_code, 404)
+            self.assertEqual(response.json()["error_code"], "download_result_unavailable")
             # The real upload endpoint calls the real cleanup function.
             with mock.patch.multiple(self, main=inner, client=client):
                 job_id, _, result = self.run_job(debug="1")

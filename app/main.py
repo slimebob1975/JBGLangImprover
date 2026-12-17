@@ -11,6 +11,7 @@ from fastapi.templating import Jinja2Templates
 from dotenv import load_dotenv
 from starlette.middleware.base import BaseHTTPMiddleware
 import os, sys
+import stat
 import math
 from zipfile import ZipFile, BadZipFile
 from urllib.parse import unquote_plus
@@ -514,7 +515,19 @@ def published_review_details(job_id, outcome, job):
         return None
 
 
+def canonical_job_id(job_id):
+    # Uploads create canonical UUID4 strings. Never derive paths from arbitrary
+    # path components (including Windows separators or noncanonical UUIDs).
+    try:
+        value = uuid.UUID(job_id)
+        return value.version == 4 and str(value) == job_id
+    except (ValueError, AttributeError, TypeError):
+        return False
+
+
 def published_result(job_id):
+    if not canonical_job_id(job_id):
+        return None, None
     complete, partial, _ = result_paths(job_id)
     if os.path.isfile(complete) and os.path.isfile(partial):
         return None, None  # conflicting outcome: fail closed
@@ -555,26 +568,93 @@ def check_status(job_id: str):
     )
 
 
+# Delivery failures are distinct from model/review failures. Return fixed codes
+# and never echo file paths, request headers, or ZIP exception messages.
+DOWNLOAD_ERRORS = {
+    "download_pending": (202, "Resultatfilen är inte klar ännu."),
+    "download_result_unavailable": (404, "Resultatfilen är inte tillgänglig."),
+    "download_range_not_supported": (400, "Hela resultatfilen måste hämtas på en gång."),
+    "download_result_invalid": (500, "Resultatfilen kunde inte verifieras."),
+}
+DOWNLOAD_HEADERS = {"Cache-Control": "no-store", "Accept-Ranges": "none"}
+DOCX_MEDIA_TYPE = "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
+
+
+def download_error(code):
+    status, message = DOWNLOAD_ERRORS[code]
+    return JSONResponse({"error": message, "error_code": code}, status_code=status,
+                        headers=DOWNLOAD_HEADERS)
+
+
+def validated_download_stat(path):
+    """Check the published ZIP in bounded chunks (no extraction or XML parsing).
+
+    Compare metadata before/after validation; the service publishes unique
+    paths atomically and never rewrites them. A concurrent cleanup during the
+    subsequent transfer can still interrupt it; the client checks byte count.
+    """
+    before = os.stat(path)
+    if not stat.S_ISREG(before.st_mode) or before.st_size <= 0:
+        raise ValueError("Invalid result")
+    with ZipFile(path) as archive:
+        names = archive.namelist()
+        if len(names) != len(set(names)):
+            raise ValueError("Duplicate ZIP members")
+        for part in ("[Content_Types].xml", "_rels/.rels", "word/document.xml"):
+            info = archive.getinfo(part)
+            if info.is_dir() or info.file_size == 0 or info.flag_bits & 1:
+                raise ValueError("Invalid Word package")
+        # testzip checks every member's CRC and detects truncated/corrupt data.
+        if archive.testzip() is not None:
+            raise ValueError("Invalid ZIP CRC")
+    after = os.stat(path)
+    if (before.st_dev, before.st_ino, before.st_size, before.st_mtime_ns) != (
+        after.st_dev, after.st_ino, after.st_size, after.st_mtime_ns
+    ):
+        raise ValueError("Result changed during validation")
+    return after
+
+
 @app.get("/download/{job_id}")
-def download_result(job_id: str):
+def download_result(job_id: str, request: Request):
+    if not canonical_job_id(job_id):
+        return download_error("download_result_unavailable")
+    # FileResponse supports range requests and may run its background deletion
+    # even after a 206 response. Reject every Range request before touching the
+    # published file, including malformed ranges or requests with If-Range.
+    if "range" in request.headers:
+        return download_error("download_range_not_supported")
     job = jobs_lang.get(job_id)
     if job is not None:
-        if job.get("error") or job.get("error_code"):
-            return failed_status(job.get("error_code"), job.get("review_details"))
+        if job.get("error") or job.get("error_code") or job.get("outcome") == "failed":
+            response = failed_status(job.get("error_code"), job.get("review_details"))
+            response.headers.update(DOWNLOAD_HEADERS)
+            return response
         if not job.get("done"):
-            return JSONResponse({"error": "Result not found yet"}, status_code=202)
+            return download_error("download_pending")
     output_path, outcome = published_result(job_id)
-    if not output_path or (job is not None and job.get("outcome", outcome) != outcome):
-        if job is not None:
-            return failed_status("result_file_missing")
-        return {"error": "Result not found yet"}
+    if not output_path or (job is not None and job.get("outcome") != outcome):
+        return download_error("download_result_unavailable")
+    try:
+        info = validated_download_stat(output_path)
+    except FileNotFoundError:
+        return download_error("download_result_unavailable")
+    except Exception:
+        # A corrupt ZIP, unsupported compression or IO error is a delivery
+        # failure. Do not send bytes, delete the file, or expose exception text.
+        cleanup_logger.warning("Download rejected: result validation failed")
+        return download_error("download_result_invalid")
 
     filename = f"{job_id}.partial.docx" if outcome == "partial" else f"{job_id}.docx"
     return FileResponse(
         path=output_path,
         filename=filename,
-        headers={"X-JBG-Review-Outcome": outcome},
-        media_type="application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+        stat_result=info,
+        headers={**DOWNLOAD_HEADERS, "X-JBG-Review-Outcome": outcome,
+                 "X-JBG-Result-Size": str(info.st_size)},
+        media_type=DOCX_MEDIA_TYPE,
+        # 13A deliberately retains one successful response -> deletion.
+        # 13B will replace this with the approved 24-hour result retention.
         background=BackgroundTask(delete_files, [output_path, *detail_paths(job_id)], cleanup_logger),
     )
 

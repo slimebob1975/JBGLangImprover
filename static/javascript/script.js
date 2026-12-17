@@ -301,17 +301,31 @@ async function pollForResult(jobId, originalFilename) {
 }
 
 async function downloadResult(jobId, originalFilename, outcome, details) {
+    let objectUrl = null;
     try {
-        const response = await fetch(`/download/${jobId}`);
-        if (!response.ok || !response.headers.get("content-type")?.includes("application/vnd.openxmlformats-officedocument.wordprocessingml.document")) {
+        if (!["complete", "partial"].includes(outcome)) throw new Error("Unexpected review outcome");
+        const response = await fetch(`/download/${jobId}`, {cache: "no-store"});
+        const type = (response.headers.get("content-type") || "").split(";", 1)[0].trim().toLowerCase();
+        if (response.status !== 200 || !response.ok || response.headers.has("Content-Range") ||
+            type !== "application/vnd.openxmlformats-officedocument.wordprocessingml.document") {
             throw new Error("Invalid download response");
         }
         if (response.headers.get("X-JBG-Review-Outcome") !== outcome) {
             throw new Error("Unexpected review outcome");
         }
+        // Application-defined byte count describes the decoded DOCX even if
+        // a proxy changes HTTP transfer/content encoding. Reject missing,
+        // malformed, empty or short/long bodies before creating a download.
+        const sizeHeader = response.headers.get("X-JBG-Result-Size");
+        const expectedSize = Number(sizeHeader);
+        if (!/^[1-9][0-9]*$/.test(sizeHeader || "") || !Number.isSafeInteger(expectedSize)) {
+            throw new Error("Invalid result size");
+        }
         const blob = await response.blob();
+        if (blob.size !== expectedSize) throw new Error("Incomplete result body");
         const a = document.createElement("a");
-        a.href = URL.createObjectURL(blob);
+        objectUrl = URL.createObjectURL(blob);
+        a.href = objectUrl;
 
         const extension = originalFilename.slice(originalFilename.lastIndexOf("."));
         const base = originalFilename.slice(0, originalFilename.lastIndexOf("."));
@@ -327,9 +341,14 @@ async function downloadResult(jobId, originalFilename, outcome, details) {
             updateStatus("✅ Färdig! Filen laddades ner.", "status-success");
         }
     } catch (err) {
-        console.error("Download failed:", err);
+        // Do not surface exception/response text or a potentially sensitive URL.
+        console.warn("Download failed");
         updateStatus("❌ Kunde inte hämta resultatfil.", "status-error");
         showReviewDetails(details, outcome, {downloadFailed: true});
+    } finally {
+        // Allow the browser time to consume the URL, then release it. This is
+        // not a retry cache and does not persist the document anywhere.
+        if (objectUrl !== null) setTimeout(() => URL.revokeObjectURL(objectUrl), 60000);
     }
 }
 
