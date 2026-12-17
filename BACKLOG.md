@@ -2,16 +2,17 @@
 
 ## Release status and next development cycles (priority order)
 
-Version 1.2.3 is prepared on
-`feature/model-preflight-and-failure-reporting` (patch 10E).
-The maintainer has verified 10A–D and 10D.1 locally, including normal
-GUI runs and the modal with simulated failures. Final 10E pytest,
-merge, dev workflow and deployed smoke-test verification are pending.
+Version 1.2.4 is prepared on `feature/footnote-motivation-comments`
+(patch 11C). The maintainer approved 11A and 11B; the latter is committed
+and pushed. The frozen comparisons confirm unchanged text-edit outcomes.
+Full 11C pytest, the detailed Word verification record, merge, dev
+workflow and deployed smoke test are release gates.
 
-The last technically verified dev deployment in this record is 1.2.2
-on 2026-12-16 (`82edddc`,
-[Actions run 49829050466](https://github.com/slimebob1975/JBGLangImprover/actions/runs/49829050466)).
-Its separate practical DOCX smoke test was not reported. The stability
+The last technically verified dev deployment in this record is 1.2.3
+on 2026-12-17 (`f83131a`,
+[Actions run 50024962460](https://github.com/slimebob1975/JBGLangImprover/actions/runs/50024962460)).
+Its separate practical DOCX smoke test was not reported; the corresponding
+acceptance checks are carried forward to 1.2.4. The stability
 and failure-reporting cycles were informed by comparison with the
 sister service JBGtranscription (Transkriberingshjälpen). Keep the two
 codebases, application identities, deployment settings and document
@@ -159,15 +160,19 @@ the local/global document-integrity checks.
   three new test modules failed collection. CI correctly blocked packaging
   and deployment. Declare HTTPX explicitly; keep the full test gate,
   workflow/authentication and VERSION unchanged.
-- [ ] **10E.1 – Clean-environment gate.** Install requirements in a fresh
-  venv, run pip check and the full pytest suite, review skips and record
-  resolved dependency versions. Commit/push the correction to dev only
-  once these checks pass.
-- [ ] **10E – Technical dev release acceptance.** Verify the corrective
-  dev push's actual Actions run: full Linux pytest, commit-based ZIP and
-  artifact/digest checks, managed-identity authentication and deployment
-  to the intended dev slot. Record actual run link, test/skip results
-  and deployed SHA. The failed run did not deploy 1.2.3.
+- [x] **10E.1 – Clean-environment gate.** Maintainer reported full pytest
+  passing in a fresh Windows venv (the application script also completed
+  dependency installation and pip check). Committed and pushed to dev at
+  `f83131a`. Detailed local test/skip counts and fresh package versions
+  were not provided.
+- [x] **10E – Technical dev release acceptance.**
+  [Dev run 50024962460](https://github.com/slimebob1975/JBGLangImprover/actions/runs/50024962460)
+  succeeded for `f83131a5be07677c93766ec4ed693cf0faa7d06c`:
+  598 passed, 1 skipped (consistent with the Windows-only test; reason not
+  printed), 330 subtests passed. The archive contained 121 tracked files
+  plus build_info.json; artifact download, ZIP/SHA-256 check, Azure Login
+  with system-assigned managed identity and OneDeploy to the dev slot
+  succeeded. The earlier failed run never deployed 1.2.3.
 - [ ] **10E – Practical dev smoke test.** Check health, version/build
   metadata, a non-sensitive DOCX review/download (local and global,
   tracked changes with existing anchors), the optional Word report and
@@ -180,23 +185,63 @@ Sister-service references: [model/key preflight (16 Dec)](https://github.com/sli
 
 ### Patch 11 – Word display of footnote motivation comments
 
-- [ ] Investigate the existing issue where the comment module writes footnote motivation
-  comments to XML, but Word does not display them correctly. Reproduce in the supported
-  Microsoft Word versions using an isolated fixture and inspect the actual output package and
-  supported comment anchor placement. Distinguish a missing/invalid anchor from a Word
-  presentation limitation; if direct footnote comments are not supported, evaluate an
-  explicitly linked, safe reference-paragraph alternative. Preserve the original footnote
-  marker, numbering, tracked changes, existing comments and accept/reject text. Do not reopen
-  the resolved 8B text-anchor issue or relax guards to improve comment coverage. Verify in
-  Word before marking complete.
+- [x] **11A – Investigate and prepare isolated Word compatibility probes.**
+  Microsoft's [commentReference implementation note](https://learn.microsoft.com/en-us/openspecs/office_standards/ms-oi29500/84a35ef3-9c12-4b59-ab4c-4a88f520d06c)
+  and [commentRangeStart implementation note](https://learn.microsoft.com/en-us/openspecs/office_standards/ms-oi29500/64b95366-980f-4c75-9519-b745345ded9a)
+  document that Word ignores these markers in footnotes despite OOXML allowing them.
+  The synthetic probe uses the production planner/track renderer, demonstrates complete
+  XML anchors in the current output, and compares two experimental body anchors
+  with identical text revisions. No production code or VERSION change.
+- [x] **11A – Maintainer choice of Word compatibility candidate.** The maintainer
+  reported the probes looked good, preferred the precise footnote-reference anchor,
+  and accepted the referencing-paragraph fallback when needed. 11A was committed
+  and pushed as `3a6643d`. Exact Word build and detailed save/reopen and independent
+  accept/reject observations still belong in the 11C verification record.
+- [x] **11B – Safe visible motivation placement (prepared).** Resolve the correct,
+  unique stable note definition, applied revision endpoints and main-document
+  reference in the edited package. Prefer an unchanged standalone reference run.
+  Use whole-paragraph fallback only for an ordinary text/marker mixed run in an
+  otherwise simple paragraph with exactly one footnote reference. Label each
+  comment as a footnote motivation with the proposal's before/after text, not the
+  internal ID as a displayed number. Ambiguous, unsupported, revised, hidden or
+  protected reference hosts skip the comment while retaining the applied text edit.
+  Preserve source runs, existing comments, note numbering and revision semantics.
+  No planner, tracked-change or simple-markup changes and no VERSION increment.
+- [x] **11B – Maintainer approval and commit.** After the local test and Word
+  instructions, the maintainer reported that the result looked good and approved
+  commit/push (`155fd3f`). Exact pytest counts/skip reasons, the Word build and
+  individual manual observations were not reported; record them at the release
+  gate rather than inferring them from the approval.
+- [x] **11C – Frozen proposal comparison and VERSION 1.2.4 (prepared).**
+  Identical 11A/11B inputs in both tracked modes: the four-proposal report replay,
+  seven-proposal synthetic guard replay and two synthetic footnote probes (three
+  and four proposals) retained every text-edit outcome. Five footnote motivations
+  per mode moved to the main document in the two new probes. Twelve frozen
+  word-level cases were also identical. No model calls, no weakened guards or
+  scope expansion. The historical 55-proposal list was not replayed for 11C.
+  See IMPLEMENTATION_NOTES for comparison scope and limitations. Only documentation
+  and VERSION change in 11C.
+- [ ] **11C – Local release gate.** Full pytest with skip reasons, frozen
+  word-level comparison against 11A, and review of the production Word probes
+  (including both comments on the same note, precise/fallback placement, existing
+  comments, navigation, numbering, no repair prompts, independent accept/reject
+  and save/reopen). Record actual Word build and observations; exercise a
+  representative non-sensitive document through the service with motivations on.
+  Reuse verified observations from 11B, repeating any checks not yet performed.
+- [ ] **11C – Dev release acceptance.** Merge/push to dev only after the local
+  gate. Verify the exact Actions commit, fresh dependency installation, full pytest,
+  release archive/digest, managed-identity login and dev-slot deployment. Verify
+  health/build metadata and a practical review/download in the dev GUI and Word.
+  Carry forward the incomplete practical 1.2.3 checks. Delete the feature branch
+  only once verified. Production promotion is separate.
 
 ### Release maintenance
 
 - [ ] Upgrade `azure/login@v2` to a supported Node 24 version in a
   separate dev-tested patch, preserving system-assigned managed identity
   (`auth-type: IDENTITY`), tenant/subscription references and deployment
-  targets. The successful 1.2.2 run used v2 under Node 24; GitHub reported
-  its runtime deprecation. Do not change authentication to OIDC merely
+  targets. Both successful 1.2.2 and 1.2.3 runs used v2 under Node 24;
+  GitHub reported its runtime deprecation. Do not change authentication to OIDC merely
   for this action upgrade. Prefer completing this before production
   promotion.
 

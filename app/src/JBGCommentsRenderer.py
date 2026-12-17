@@ -1,3 +1,4 @@
+from copy import deepcopy
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from typing import Optional
@@ -6,8 +7,14 @@ from lxml import etree
 
 try:
     from app.src.JBGDocxPackage import W_NS, DocxPackage
+    from app.src.JBGFootnoteCommentAnchor import (
+        DOCUMENT, FOOTNOTES, REFERENCE, FootnoteCommentAnchorError, resolve_footnote_comment_anchor,
+    )
 except ModuleNotFoundError:
     from JBGDocxPackage import W_NS, DocxPackage
+    from JBGFootnoteCommentAnchor import (
+        DOCUMENT, FOOTNOTES, REFERENCE, FootnoteCommentAnchorError, resolve_footnote_comment_anchor,
+    )
 
 
 XML_NS = "http://www.w3.org/XML/1998/namespace"
@@ -19,10 +26,11 @@ class CommentRenderResult:
     applied: bool
     message: str
     comment_id: Optional[int] = None
+    anchor_placement: Optional[str] = None
 
 
 class CommentsRenderer:
-    SUPPORTED_ANCHOR_PARTS = {"word/document.xml", "word/footnotes.xml"}
+    SUPPORTED_ANCHOR_PARTS = {"word/document.xml"}
 
     def __init__(self, package: DocxPackage, logger, author: str = "JBG Klarspråkningstjänst", initials: str = "JBG"):
         self.package = package
@@ -83,13 +91,19 @@ class CommentsRenderer:
                 ))
                 continue
 
+            if plan.target.element_type == "footnote":
+                # Validate the actual applied revision and reference in the
+                # edited package before touching either comments or document.
+                results.append(self._apply_footnote_motivation(render_result))
+                continue
+
             is_story_plan = plan.target.element_type in {"header", "footer"}
             if not self._is_supported_anchor_part(anchor_part_name, is_story_plan):
                 results.append(CommentRenderResult(
                     plan=plan,
                     applied=False,
                     message=(
-                        "CommentsRenderer supports document, footnotes and "
+                        "CommentsRenderer supports document and "
                         f"header/footer parts, got {anchor_part_name}"
                     ),
                     comment_id=None,
@@ -146,6 +160,67 @@ class CommentsRenderer:
 
         return results
 
+    def _apply_footnote_motivation(self, render_result) -> CommentRenderResult:
+        plan = render_result.plan
+        try:
+            anchor = resolve_footnote_comment_anchor(self.package, render_result)
+        except FootnoteCommentAnchorError as ex:
+            return CommentRenderResult(plan, False, str(ex))
+        except (OSError, ValueError, etree.XMLSyntaxError):
+            return CommentRenderResult(plan, False, "footnote_comment_anchor_unavailable")
+
+        # Never suggest a displayed note number from the internal XML ID.
+        # Include the exact proposal so multiple edits to the same note can
+        # be distinguished even when Word highlights the same reference.
+        location = ("Fotnot vid hänvisningen" if anchor.placement == REFERENCE
+                    else "Fotnot i detta stycke (se hänvisningen)")
+        text = f"{location}: {plan.motivation}\nFöre: {plan.old_text}\nEfter: {plan.new_text}"
+
+        # The existing comments tree is shared across results. Keep the two
+        # changed parts consistent even if serialization of a comment fails.
+        original_comments = deepcopy(self.comments_tree)
+        original_counter = self.comment_id_counter
+        comments_bytes = self.package.read_bytes("word/comments.xml")
+        document_bytes = self.package.read_bytes(DOCUMENT)
+        persistence_started = False
+        try:
+            # Reserve IDs of existing anchors too (including any dangling
+            # main-document/footnote markers), not only comment definitions.
+            for root in (anchor.tree.getroot(), self.package.read_footnotes_tree().getroot()):
+                for tag in ("commentRangeStart", "commentRangeEnd", "commentReference"):
+                    for node in root.iter(f"{{{W_NS}}}{tag}"):
+                        try:
+                            self.comment_id_counter = max(
+                                self.comment_id_counter, int(node.get(f"{{{W_NS}}}id")) + 1
+                            )
+                        except (TypeError, ValueError):
+                            continue
+
+            if anchor.placement == REFERENCE:
+                comment_id = self._attach_comment_to_anchor(anchor.run, text)
+            else:
+                comment_id = self._attach_paragraph_comment(anchor.paragraph, text)
+            persistence_started = True
+            self.package.write_document_tree(anchor.tree)
+            self.package.write_comments_tree(self.comments_tree)
+        except Exception:
+            self.comments_tree = original_comments
+            self.comments_root = original_comments.getroot()
+            self.comment_id_counter = original_counter
+            if persistence_started:
+                # Restore exact original bytes, not a reconstruction; if
+                # rollback itself fails, let the job fail rather than save an
+                # inconsistent package. Do not log exception payloads.
+                try:
+                    self.package.write_bytes(DOCUMENT, document_bytes)
+                    self.package.write_bytes("word/comments.xml", comments_bytes)
+                except Exception:
+                    raise RuntimeError("footnote_comment_rollback_failed") from None
+            return CommentRenderResult(plan, False, "footnote_comment_write_failed")
+
+        self.logger.info("Footnote motivation anchor: %s", anchor.placement)
+        return CommentRenderResult(plan, True, "Comment applied", comment_id, anchor.placement)
+
     # ------------------------------------------------------------------
     # Hitta anchor i aktuellt träd
     # ------------------------------------------------------------------
@@ -197,7 +272,7 @@ class CommentsRenderer:
     ) -> bool:
         return bool(
             part_name in cls.SUPPORTED_ANCHOR_PARTS
-            or (is_story_plan and cls._is_word_xml_part(part_name))
+            or (is_story_plan and part_name != FOOTNOTES and cls._is_word_xml_part(part_name))
         )
 
     @staticmethod
@@ -277,6 +352,12 @@ class CommentsRenderer:
         inte hör till en viss ändring. Skriver comments.xml; anroparen skriver
         tillbaka värddelen där stycket finns.
         """
+        comment_id = self._attach_paragraph_comment(paragraph, text)
+        self.package.write_comments_tree(self.comments_tree)
+        return comment_id
+
+    def _attach_paragraph_comment(self, paragraph: etree._Element, text: str) -> int:
+        """Attach without writing either package part."""
         if paragraph is None or paragraph.tag != f"{{{W_NS}}}p":
             raise ValueError("Paragraph comment requires a w:p element")
 
@@ -295,7 +376,6 @@ class CommentsRenderer:
         paragraph.append(end)
         paragraph.append(ref_run)
 
-        self.package.write_comments_tree(self.comments_tree)
         return comment_id
 
     def _find_ancestor_paragraph(self, element: etree._Element) -> Optional[etree._Element]:

@@ -421,6 +421,19 @@ editable-paragraph checks still apply; opaque runs remain protected (including
 simple markup in footnotes). Re-extract the original DOCX when replaying saved
 accepted proposals rather than reusing an old trimmed structure.
 
+When motivation comments are enabled in tracked mode, an applied footnote
+change's comment is anchored in the main document at the unique stable
+footnote reference (Word ignores comment references within footnote text).
+The comment explicitly identifies the footnote change and contains the
+proposal's before/after text and motivation. If the reference shares a
+run with ordinary text, the service can use the referencing paragraph
+when it contains exactly one reference and has no unsupported content.
+An unresolved, revised, ambiguous or protected reference skips only the
+motivation comment; the successfully applied tracked change remains.
+No reference run is split, moved, renumbered or rewritten. Other comment
+hosts and simple markup are unchanged. Renderer success reports XML
+attachment, not a guarantee of how every Word version displays comments.
+
 ---
 
 ## Data handling and retention
@@ -457,6 +470,13 @@ Model calls use the bounded application-owned transient retry policy and shared 
 The page shows the version under the title, e.g. "Version 1.0.0 · a1b2c3d (dev)", and the same information is saved in `<file>_run_summary.json` and in "Om klarspråkningen", so every result can be traced to the code that produced it.
 
 - The version number is in the file `VERSION`; update it by hand for each release.
+- Version 1.2.4 adds Word-compatible footnote motivation comments in tracked
+  mode. Prefer the unique stable footnote reference in the main document;
+  use the safe single-reference paragraph fallback when necessary. Each
+  comment contains the footnote motivation and the before/after text.
+  Unsupported reference hosts omit only the comment, preserving the applied
+  revision. Text-rendering guards, simple markup and model behaviour are
+  unchanged. See [implementation notes](IMPLEMENTATION_NOTES.md#patch-11c--release-124).
 - Version 1.2.3 adds a metadata-only model/key check at upload,
   safe runtime error classification, bounded per-call transient retries
   and a shared stop signal across local/global review on permanent errors.
@@ -640,14 +660,21 @@ isolation tests run on both platforms. Neither test deploys, installs dependenci
 starts the actual service. Verify the real Actions/Azure run on dev
 before promoting to prod.
 
-### Dev release acceptance checklist (1.2.3 / patch 10E)
+### Dev release acceptance checklist (1.2.4 / patch 11C)
 
 1. In the project's venv, run `python -m pytest -q -rs` on the release
    branch, review the results and skip reasons, and check `git diff --check`.
-   Confirm `VERSION` is 1.2.3 and only the four intended documentation/
-   version files were changed by 10E. If Node.js is available, also run
-   `node tests/test_review_outcome_gui.cjs`; this dependency-free simulated
-   GUI check is not a new CI requirement. Commit and push the feature branch.
+   Confirm `VERSION` is 1.2.4 and only the four intended documentation/
+   version files were changed by 11C. Run the existing frozen word-level
+   baseline comparison against `3a6643da779dabf97ff57f1b554b25d049ad97a2`
+   (11A) in a new location outside the repository; all twelve cases should
+   match. The application script runs this check. If Node.js is available,
+   also run `node tests/test_review_outcome_gui.cjs`; this dependency-free
+   simulated GUI check is not a new CI requirement. Verify the production
+   footnote probes and representative local review as described in the
+   implementation notes (reuse verified 11B observations). Record the Word
+   version/build and check independent accept/reject and save/reopen.
+   Commit and push the feature branch only if the local gates pass.
 2. Update `dev` from its remote with a fast-forward-only pull. Merge the
    tested feature branch, review the resulting commit and push `dev`
    to trigger the dev workflow. Do not push or merge `prod`.
@@ -659,7 +686,7 @@ before promoting to prod.
    investigate before retrying or promoting.
 4. Open the deployed dev service. Check `GET /healthz` returns HTTP 200
    and `{"ok": true}`. In `GET /config`, verify the `version` object's
-   `version`, `commit`, `branch` and `environment` match 1.2.3, the
+   `version`, `commit`, `branch` and `environment` match 1.2.4, the
    deployed Git SHA and dev. The version label below the GUI title must
    agree (version, short commit and dev). Reload the page if assets are cached.
 5. With an authorized model/key, process a small non-sensitive DOCX
@@ -667,6 +694,12 @@ before promoting to prod.
    motivations, global review and the optional About section. Check normal
    progress, successful download with the ordinary green status and no
    modal, readable Word output and intact footnote references/numbering.
+   Confirm actual motivated footnote changes have visible comments at the
+   correct body references (or safe referring paragraphs), with the correct
+   old/new text. Check that existing comments are retained and explicitly
+   test accept/reject on separate copies. If the model proposes no footnote
+   edit, the smoke test does not demonstrate footnote motivation placement;
+   use the previously verified synthetic probes as deterministic controls.
    Check the program version and review coverage in the Word report.
    With diagnostic retention explicitly enabled only in an authorized test
    environment, the summary should agree. This is a functional smoke test,
@@ -683,13 +716,13 @@ before promoting to prod.
    do not trigger another deployment solely to tick those items.
    Production promotion requires a separate decision.
 
-Patch 10E changes only release documentation and `VERSION`. At preparation,
-the maintainer had verified 10A–D and 10D.1 locally; dev deployment of 1.2.3
-had not yet been performed. The prior 1.2.2 corrected technical dev run
-(`82edddc`) succeeded after the 9E.1 Linux fixture correction. Its separate
-practical smoke-test outcome was not recorded. The Azure Login v2 Node
-runtime warning remains a separate backlog item; 10E does not change
-authentication or workflow versions.
+Patch 11C changes only release documentation and `VERSION`. Patches 11A/B
+were approved by the maintainer; the detailed local test and Word verification
+record remains to be completed. The 1.2.3 technical dev deployment succeeded
+at `f83131a` after the 10E.1 direct HTTPX dependency correction; its separate
+practical smoke-test outcome was not recorded. Carry those checks forward to
+1.2.4. The Azure Login v2 Node runtime warning remains a separate backlog item;
+11C does not change dependencies, authentication or workflow versions.
 
 ---
 
