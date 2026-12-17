@@ -421,6 +421,19 @@ editable-paragraph checks still apply; opaque runs remain protected (including
 simple markup in footnotes). Re-extract the original DOCX when replaying saved
 accepted proposals rather than reusing an old trimmed structure.
 
+When motivation comments are enabled in tracked mode, an applied footnote
+change's comment is anchored in the main document at the unique stable
+footnote reference (Word ignores comment references within footnote text).
+The comment explicitly identifies the footnote change and contains the
+proposal's before/after text and motivation. If the reference shares a
+run with ordinary text, the service can use the referencing paragraph
+when it contains exactly one reference and has no unsupported content.
+An unresolved, revised, ambiguous or protected reference skips only the
+motivation comment; the successfully applied tracked change remains.
+No reference run is split, moved, renumbered or rewritten. Other comment
+hosts and simple markup are unchanged. Renderer success reports XML
+attachment, not a guarantee of how every Word version displays comments.
+
 ---
 
 ## Data handling and retention

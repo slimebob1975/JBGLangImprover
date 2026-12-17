@@ -878,3 +878,98 @@ must be tested against missing, ambiguous or revision-wrapped
 references and applicable existing structural guards; the fixture
 script is intentionally not a general-purpose fallback. Other Word
 stories mentioned in the Microsoft notes are out of scope here.
+
+## Patch 11B – Reference-anchored footnote motivations
+
+### User choice and implementation
+
+The maintainer reported that the 11A probes looked good and selected
+the reference-marker approach, with paragraph anchoring as a reserve.
+11A is committed as `3a6643da779dabf97ff57f1b554b25d049ad97a2`.
+The actual Word version/build and detailed independent accept/reject
+and save/reopen observations were not reported; confirm these in the
+production-path verification.
+
+Only the tracked-mode motivation comment stage changes. The planner,
+8B footnote source coordinates, tracked and simple renderers, safety
+guards, model prompts, API calls and VERSION (1.2.3) do not change.
+Global and readability comments, and motivations in other hosts,
+retain their previous behaviour.
+
+For an applied and motivated footnote result, the anchor resolver
+checks the actual edited package: a single normal note definition,
+matching unique first/last applied revision IDs in the correct note
+and paragraph, the standard internal footnotes relationship, and
+exactly one corresponding stable reference in word/document.xml.
+Numerically equivalent duplicate IDs (including noncanonical forms)
+are ambiguous. The reference must be a direct child of a run in an
+ordinary main-body or normal table-cell paragraph. The resolver
+rejects pending structural revisions (including paragraph marks and
+table row/cell revisions), move ranges, unsupported ancestry,
+custom note marks, hidden references/paragraphs, generated content
+(including the About section), and field contexts. It intentionally
+does not try to repair or interpret unknown anchors.
+
+- If the reference is the run's only non-formatting item, enclose that
+  unchanged run using the existing comment-range mechanism.
+- If the same run also contains only ordinary text/line-break content,
+  use the entire referencing paragraph only when there is exactly one
+  footnote reference and the remaining paragraph consists of ordinary
+  runs and simple existing comment/bookmark/proofing markers. Do not
+  split the mixed run, guess an ordinal when several notes occur, or
+  wrap arbitrary complex content or revision containers.
+- If neither location is proven safe, skip only the motivation with
+  a fixed reason such as footnote_comment_missing_or_ambiguous_reference;
+  retain the applied text revision. There is deliberately no return
+  to invisible footnote anchors. Multiple successful changes to the
+  same note produce separate comments at the same stable reference.
+  Each label states that it concerns a footnote, followed by the
+  motivation and exact plan old/new text. XML IDs are never shown as
+  a supposed printed footnote number.
+
+The anchor selection is based on XML, not an installed Word version
+or UI detection. The fallback is a conservative structural reserve,
+not an automatic runtime detection of invisible comments. Unsupported
+cases remain skipped; this is intentional protection, not failed
+text rendering. CommentRenderResult records anchor_placement for
+reference and paragraph placements; fixed skip reasons and placement
+are logged without document text. The existing comments_applied count
+continues to mean successfully serialized attachments, not the number
+of visible Word comments. Existing comments are retained; new IDs
+also avoid dangling anchors in the two involved parts. Only the
+document and comments parts are written to attach a footnote comment;
+the footnotes part remains byte-identical after tracked rendering.
+If creating or writing the new comment fails, restore the original
+two parts and in-memory comment state; if rollback itself fails,
+abort rather than save an inconsistent package.
+
+### Verify production output in desktop Word
+
+Generate the probes again from the project root (new scratch directory):
+
+```powershell
+$ProbeDir = Join-Path $env:TEMP ("JBG-footnote-probe-" + (Get-Date -Format "yyyyMMdd-HHmmss"))
+python -m scripts.footnote_comment_probe --output-dir $ProbeDir
+Invoke-Item $ProbeDir
+```
+
+Files 00–03 retain the 11A experiment, with 01-current now explicitly
+the legacy baseline. Only the diagnostic script reconstructs that
+legacy direct anchor. New 04-production.docx uses the actual updated
+CommentsRenderer with two notes in the same paragraph, no deliberately
+invisible control comment. New 05-production-fallback-and-multiple-edits.docx
+uses the actual renderer for a mixed text/marker run in its own
+paragraph (fallback) and two independent changes to the second note
+(on the same precise reference). The second note's additional sentence
+changes from "Den här meningen är oförändrad." to "Den meningen är
+oförändrad." All other before/after text follows the 11A protocol.
+Open both in Word, show all reviewers and comments, click the comments
+to check the correct note/reference or single referring paragraph,
+check that all expected comments and numbering survive, and test
+separate accept-all and reject-all copies with save/reopen. In the
+05 file, check especially that both comments for the second note are
+visible and separately navigable. A read/repair prompt, incorrect or
+missing attachment, lost note, renumbering or broken accept/reject is
+a blocker to release. Use the existing service with a non-sensitive
+document as well; the synthetic probes use frozen suggestions and
+do not call a model. Full Word and dev verification remain release gates.

@@ -191,19 +191,28 @@ Sister-service references: [model/key preflight (16 Dec)](https://github.com/sli
   The synthetic probe uses the production planner/track renderer, demonstrates complete
   XML anchors in the current output, and compares two experimental body anchors
   with identical text revisions. No production code or VERSION change.
-- [ ] **11A – Maintainer Word compatibility gate.** Follow the manual protocol
-  in IMPLEMENTATION_NOTES. Record actual Word version/build; compare the current
-  output with the marker-run and whole-reference-paragraph candidates. Check existing
-  comments, both notes in the same paragraph, navigation, numbering, repair prompts,
-  separate accept/reject copies and save/reopen. XML checks alone cannot close this gate.
-- [ ] **11B – Safe visible motivation placement.** Select an experimentally verified
-  body anchor. Resolve only the correct, unique stable footnote reference from the
-  actual edited package, not the internal ID as a displayed note number. Clearly label
-  the comment as referring to footnote text and identify the specific proposal.
-  Fail closed if a safe supported anchor cannot be proven; handle multiple notes,
-  pre-existing comments, complex/revised references and missing/ambiguous references.
-  Preserve edits already safely applied; never change footnote numbering, markers,
-  run contents or revision semantics solely to place a comment. Add regression tests.
+- [x] **11A – Maintainer choice of Word compatibility candidate.** The maintainer
+  reported the probes looked good, preferred the precise footnote-reference anchor,
+  and accepted the referencing-paragraph fallback when needed. 11A was committed
+  and pushed as `3a6643d`. Exact Word build and detailed save/reopen and independent
+  accept/reject observations still belong in the 11C verification record.
+- [x] **11B – Safe visible motivation placement (prepared).** Resolve the correct,
+  unique stable note definition, applied revision endpoints and main-document
+  reference in the edited package. Prefer an unchanged standalone reference run.
+  Use whole-paragraph fallback only for an ordinary text/marker mixed run in an
+  otherwise simple paragraph with exactly one footnote reference. Label each
+  comment as a footnote motivation with the proposal's before/after text, not the
+  internal ID as a displayed number. Ambiguous, unsupported, revised, hidden or
+  protected reference hosts skip the comment while retaining the applied text edit.
+  Preserve source runs, existing comments, note numbering and revision semantics.
+  No planner, tracked-change or simple-markup changes and no VERSION increment.
+- [ ] **11B – Local regression and Word gate.** Full pytest including the new
+  production anchor tests. Generate the probes again; open 04-production and
+  05-production-fallback-and-multiple-edits. Confirm navigation, two separate
+  motivations on the same note, retained existing comment, precise vs paragraph
+  highlights, no repair prompts, numbering and independent accept/reject and
+  save/reopen. Also exercise a representative non-sensitive document through the
+  service with motivations on. Record actual observations before claiming success.
 - [ ] **11C – Verification and release.** Frozen proposal comparison, full regression
   suite and representative Word tests (including save/reopen and independent
   acceptance/rejection). Do not reopen the resolved 8B text-anchor issue or relax

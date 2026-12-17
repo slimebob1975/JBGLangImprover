@@ -2,7 +2,7 @@
 
 Runs the normal planner, tracked-change renderer and comment renderer with
 frozen suggestions. No input document, API call, key or external service.
-Only the experimental comment anchors/text differ between the three results.
+The 11A experiments are retained, plus the actual 11B production output.
 
 Usage: python -m scripts.footnote_comment_probe --output-dir NEW_DIRECTORY
 """
@@ -41,7 +41,9 @@ EXISTING_COMMENT = "00 Befintlig kommentar: kontrollera att den finns kvar."
 BODY_COMMENT = "01 Brödtext: använd ett enklare verb."
 PLAIN_COMMENT = "04 Kontroll: direkt kommentar på oförändrad fotnotstext."
 PLAIN_TEXT = " Den här meningen är oförändrad."
-FILES = ("00-original.docx", "01-current.docx", "02-reference.docx", "03-paragraph.docx")
+FILES = ("00-original.docx", "01-current.docx", "02-reference.docx",
+         "03-paragraph.docx", "04-production.docx")
+EDGE_FILE = "05-production-fallback-and-multiple-edits.docx"
 
 
 def require(ok, message):
@@ -67,7 +69,7 @@ def marker_run(paragraph, tag, note_id=None):
     return run
 
 
-def make_source(raw, source):
+def make_source(raw, source, *, mixed_reference=False):
     doc = Document()
     for name, kind in (("Footnote Reference", WD_STYLE_TYPE.CHARACTER),
                        ("Footnote Text", WD_STYLE_TYPE.PARAGRAPH)):
@@ -79,8 +81,13 @@ def make_source(raw, source):
     doc.add_paragraph("Syntetiska uppgifter. Inga verkliga ärenden.")
     doc.add_paragraph(BODY_OLD)
     p = doc.add_paragraph("Första hänvisningen")
-    marker_run(p._p, "footnoteReference", NOTES[0][0])
-    p.add_run(" och andra hänvisningen")
+    if mixed_reference:
+        # Keep text and reference in the very same run, without splitting.
+        etree.SubElement(p.runs[0]._r, W + "footnoteReference").set(W + "id", NOTES[0][0])
+        p = doc.add_paragraph("Andra hänvisningen")
+    else:
+        marker_run(p._p, "footnoteReference", NOTES[0][0])
+        p.add_run(" och andra hänvisningen")
     marker_run(p._p, "footnoteReference", NOTES[1][0])
     p.add_run(".")
     doc.save(raw)
@@ -110,7 +117,7 @@ def make_source(raw, source):
         )
         tree = pkg.read_document_tree()
         host = tree.getroot().xpath(".//w:p[w:r/w:footnoteReference]", namespaces=NS)
-        require(len(host) == 1, "Expected exactly one referring paragraph")
+        require(len(host) == (2 if mixed_reference else 1), "Unexpected referring paragraphs")
         CommentsRenderer(pkg, LOG, author="Testanvändare").add_paragraph_comment(
             host[0], EXISTING_COMMENT
         )
@@ -118,12 +125,15 @@ def make_source(raw, source):
         pkg.save(str(source))
 
 
-def render_changes(source, revised):
+def render_changes(source, revised, *, multiple_edits=False, word_level=True):
     structure = DocumentStructureExtractor(str(source), LOG).extract()
     specs = [("paragraph", None, BODY_OLD, BODY_NEW, BODY_COMMENT)] + [
         ("footnote", id_, old, new, f"0{index + 2} Fotnot: {motivation}")
         for index, (id_, old, new, motivation) in enumerate(NOTES)
     ]
+    if multiple_edits:
+        specs.append(("footnote", NOTES[-1][0], PLAIN_TEXT.strip(),
+                      "Den meningen är oförändrad.", "05 Fotnot: ta bort överflödigt ord."))
     proposals = []
     for kind, note_id, old, new, motivation in specs:
         candidates = [
@@ -136,7 +146,7 @@ def render_changes(source, revised):
     plans = ChangePlanner(structure, TokenDiffEngine(), LOG).build_plans(proposals)
     require(len(plans) == len(specs), "Fixture proposal was skipped by planner")
     with DocxPackage(str(source), LOG) as pkg:
-        results = TrackedChangesRenderer(pkg, LOG, word_level_changes=True).apply_plans(plans)
+        results = TrackedChangesRenderer(pkg, LOG, word_level_changes=word_level).apply_plans(plans)
         require(len(results) == len(specs) and all(r.applied for r in results),
                 "Fixture revision was skipped by renderer")
         # Save once: every probe uses exactly these revisions and IDs.
@@ -147,10 +157,36 @@ def render_changes(source, revised):
 def decorate(revised, output, results, placement):
     with DocxPackage(str(revised), LOG) as pkg:
         renderer = CommentsRenderer(pkg, LOG)
-        if placement == "current":
+        if placement == "production":
             attached = renderer.apply_comments_for_results(results)
             require(len(attached) == len(results) and all(r.applied for r in attached),
-                    "Current renderer did not attach every motivation")
+                    "Production renderer did not attach every motivation")
+            pkg.save(str(output))
+            return
+        if placement == "current":
+            # 11A legacy 1.2.3 baseline. Keep the experiment reproducible,
+            # without exposing a legacy footnote option in production.
+            for r in results:
+                if r.plan.target.element_type != "footnote":
+                    attached = renderer.apply_comments_for_results([r])
+                    require(len(attached) == 1 and attached[0].applied,
+                            "Body control comment was not attached")
+                    continue
+                start, notes_tree = renderer._find_anchor_by_revision_id(
+                    r.anchor_part_name, r.anchor_kind, r.anchor_revision_id
+                )
+                require(start is not None, "Legacy revision missing")
+                end = start
+                if r.anchor_end_kind and r.anchor_end_revision_id:
+                    matches = notes_tree.getroot().xpath(
+                        f".//w:{r.anchor_end_kind}[@w:id=$id]", namespaces=NS,
+                        id=r.anchor_end_revision_id,
+                    )
+                    require(len(matches) == 1, "Legacy end revision missing")
+                    end = matches[0]
+                renderer._attach_comment_to_anchor(start, r.plan.motivation, end)
+                pkg.write_comments_tree(renderer.comments_tree)
+                pkg.write_footnotes_tree(notes_tree)
         else:
             body_results = [r for r in results if r.plan.target.element_type != "footnote"]
             attached = renderer.apply_comments_for_results(body_results)
@@ -181,7 +217,7 @@ def decorate(revised, output, results, placement):
             pkg.write_comments_tree(renderer.comments_tree)
             pkg.write_document_tree(doc)
         # Negative control: ordinary unchanged footnote text, without any
-        # revision wrapper. Kept in every probe to isolate Word's story limit.
+        # revision wrapper. Kept in the three 11A comparison probes only.
         notes = pkg.read_footnotes_tree()
         matches = notes.getroot().xpath(".//w:r[w:t=$text]", namespaces=NS, text=PLAIN_TEXT)
         require(len(matches) == 1, "Plain footnote control was not found")
@@ -227,9 +263,16 @@ def generate(output_dir):
         source = output_dir / FILES[0]
         make_source(raw, source)
         results = render_changes(source, revised)
-        for output, placement in zip(FILES[1:], ("current", "reference", "paragraph")):
+        for output, placement in zip(FILES[1:], ("current", "reference", "paragraph", "production")):
             decorate(revised, output_dir / output, results, placement)
-    return {name: comment_inventory(output_dir / name) for name in FILES}
+        # Production-only edge fixture: mixed run with exactly one note
+        # in its paragraph, plus two independent proposals on another note.
+        edge_source = Path(tmp) / "edge-original.docx"
+        edge_revised = Path(tmp) / "edge-revisions.docx"
+        make_source(raw, edge_source, mixed_reference=True)
+        edge_results = render_changes(edge_source, edge_revised, multiple_edits=True)
+        decorate(edge_revised, output_dir / EDGE_FILE, edge_results, "production")
+    return {name: comment_inventory(output_dir / name) for name in (*FILES, EDGE_FILE)}
 
 
 def main():

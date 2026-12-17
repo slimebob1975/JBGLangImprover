@@ -48,6 +48,7 @@ class FootnoteCommentProbeTests(unittest.TestCase):
             ["document", "document", "footnotes", "footnotes", "footnotes"],
             ["document", "document", "document", "document", "footnotes"],
             ["document", "document", "document", "document", "footnotes"],
+            ["document", "document", "document", "document"],
         )
         for name, parts in zip(FILES, expected):
             with self.subTest(name=name):
@@ -55,8 +56,12 @@ class FootnoteCommentProbeTests(unittest.TestCase):
                 self.assertEqual([entry["part"] for entry in entries], parts)
                 self.assertEqual([entry["id"] for entry in entries], list(map(str, range(len(parts)))))
                 self.assertEqual(entries[0]["label"], EXISTING_COMMENT)
-                if name != FILES[0]:
+                if name in FILES[1:4]:
                     self.assertEqual([entry["label"][:2] for entry in entries], ["00", "01", "02", "03", "04"])
+                if name == FILES[4]:
+                    self.assertEqual([entry["label"][:2] for entry in entries[:2]], ["00", "01"])
+                    self.assertTrue(all(entry["label"].startswith("Fotnot vid hänvisningen: ")
+                                        for entry in entries[2:]))
                 rels = tree(self.output / name, "word/_rels/document.xml.rels")
                 content_types = tree(self.output / name, "[Content_Types].xml")
                 for part in ("comments", "footnotes"):
@@ -99,12 +104,26 @@ class FootnoteCommentProbeTests(unittest.TestCase):
             self.assertIs(start.getparent(), end.getparent())
             self.assertEqual(start.getparent().xpath("./w:r/w:footnoteReference/@w:id", namespaces=NS),
                              ["7", "19"])
-            for name in FILES[2:]:
+            for name in FILES[2:4]:
                 root = tree(self.output / name, "word/comments.xml")
                 lines = root.xpath(".//w:comment[@w:id=$c]/w:p/w:r/w:t/text()", namespaces=NS, c=comment_id)
                 self.assertIn(motivation, lines[0])
                 self.assertEqual(lines[1:], ["Avser fotnoten vid hänvisningen.",
                                              "Före: " + old, "Efter: " + new])
+
+    def test_production_attachments_match_the_confirmed_reference_candidate(self):
+        doc = tree(self.output / FILES[4], "word/document.xml")
+        comments = tree(self.output / FILES[4], "word/comments.xml")
+        self.assertFalse(tree(self.output / FILES[4], "word/footnotes.xml").xpath(
+            ".//w:commentRangeStart | .//w:commentRangeEnd | .//w:commentReference", namespaces=NS))
+        for comment_id, (note_id, old, new, motivation) in zip(("2", "3"), NOTES):
+            start = doc.xpath(".//w:commentRangeStart[@w:id=$c]", namespaces=NS, c=comment_id)[0]
+            end = doc.xpath(".//w:commentRangeEnd[@w:id=$c]", namespaces=NS, c=comment_id)[0]
+            self.assertIs(start.getnext().getnext(), end)
+            self.assertEqual(start.getnext().find(W + "footnoteReference").get(W + "id"), note_id)
+            lines = comments.xpath(".//w:comment[@w:id=$c]/w:p/w:r/w:t/text()", namespaces=NS, c=comment_id)
+            self.assertIn(motivation, lines[0])
+            self.assertEqual(lines[1:], ["Före: " + old, "Efter: " + new])
 
     def test_preserve_existing_comment_revisions_reference_positions_and_text(self):
         source_doc = tree(self.output / FILES[0], "word/document.xml")
