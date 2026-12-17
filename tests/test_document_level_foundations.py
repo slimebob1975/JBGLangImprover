@@ -14,6 +14,7 @@ from docx.oxml.ns import qn
 from app.src import JBGLangImprovSuggestorAI as suggestor_module
 from app.src.JBGDocumentStructureExtractor import DocumentStructureExtractor
 from app.src.JBGLanguageImprover import JBGLanguageImprover
+from app.src.JBGReviewFailures import ReviewFailed, FAILURES
 from app.src.JBGUsageTracker import UsageTracker
 
 
@@ -208,12 +209,15 @@ class EndToEndRunSummaryTests(unittest.TestCase):
                 prompt_policy="p", temperature=1, include_motivations=False,
                 logger=self.logger,
             )
-            with self.assertRaises(RuntimeError):
+            with self.assertRaises(ReviewFailed) as ctx:
                 improver.run()
 
         summary = json.loads(Path(improver.run_summary_json).read_text(encoding="utf-8"))
         self.assertFalse(summary["succeeded"])
-        self.assertEqual(summary["error"], "boom")
+        self.assertEqual(summary["error_code"], "review_failed")
+        self.assertEqual(summary["error"], FAILURES["review_failed"][1])
+        self.assertEqual(ctx.exception.failure.to_dict(), summary["failure"])
+        self.assertNotIn("boom", json.dumps(summary))
 
 
 if __name__ == "__main__":

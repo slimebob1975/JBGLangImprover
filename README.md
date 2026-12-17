@@ -35,7 +35,140 @@ The form includes the following options:
 
 The editable prompt only affects the local review; the global review has its own fixed policy. When the service runs behind Azure App Service authentication, the page shows "Inloggad som: …" (otherwise "okänd användare"); the name is for display only and is never used for authorization.
 
-The form stays locked after a run; reload the page (Ctrl-Shift-R) to start a new one.
+### API key and model check before a job
+
+On **Ladda upp**, the server validates the selected settings, editable
+prompt markers and a safe DOCX filename and package directory (required
+nonempty Word parts, without extracting document content). Temperature
+must be finite and in the GUI's 0–1 range; markup mode must be supported.
+It then makes one metadata-only request for the chosen OpenAI model using
+the submitted key, with no inference, no document or prompt text sent
+to OpenAI, no SDK retries and a 10-second total request deadline. The
+preflight runs only at web upload, not in offline replay or the rendering
+and review engines.
+
+A rejected preflight creates no service upload, result, job or run log
+and does not run cleanup. Multipart parsing may already have used
+framework-managed temporary storage. The UI shows an application-owned
+Swedish error and restores the previous enabled/disabled controls, so
+the user can correct the settings and retry. A successful or uncertain
+job keeps the existing form lock; reload the page (Ctrl-Shift-R) to
+start a new run.
+
+A successful metadata check is not proof of permission to run inference,
+remaining quota, model suitability or later request success. A restricted
+key with no permission to read model metadata can be rejected even
+when inference would be allowed. The application does not send arbitrary
+upstream exception text or submitted inputs in preflight errors; response
+details use stable application-owned codes and messages.
+
+### Model failures during a review (patch 10B)
+
+The same application-owned catalogue is used during local and optional
+global model calls. Authentication, model access, quota exhaustion,
+temporary rate limits, connection/timeout, service errors, other rejected
+requests and invalid model responses are distinguished without returning
+the upstream error body, raw exception text or custom prompt in the
+application's error logs or status. A failed job returns HTTP 500 from
+`/status/{job_id}`, with `done: true`, a fixed Swedish `status` and
+`error` message, and a stable `error_code`. A known failed job cannot
+serve a result via the download endpoint. A file that cannot be saved or
+published is a failed job, not a successful review.
+
+The diagnostic run summary records `error_code`, structured `failure`
+and `local_failures` (phase, stage, part and code/message), as well as
+`global_findings.failures` for the optional global review. The previous
+`error` and global `errors` keys remain safe message strings. Token usage
+counts logical model calls including failed calls; a received but
+invalid response may still incur usage. A valid JSON empty proposal list
+is not an error, whereas a missing, refused, truncated or invalid response
+is a failure. The success of individual proposals and the document-integrity
+guards are unchanged.
+
+### Review completion and scheduling (patch 10C)
+
+Each review has its own shared stop signal. Authentication, model-access
+or exhausted-quota errors stop further attempts in both local and
+optional global review. Local chunks use a rolling window up to the
+configured parallel limit; the optional global phase may run alongside
+it. Requests admitted before a stop are allowed to finish and valid
+responses are preserved. No new request or retry is admitted after the
+stop. The SDK's automatic retries are disabled. The application allows
+up to four retries after the first attempt for transient connection,
+timeout, rate-limit, conflict and server errors. Backoff is interruptible;
+valid positive server Retry-After delays up to 120 seconds are honored
+and longer delays suppress retries. Permanent errors are never retried.
+
+The summary has a `review_outcome` (complete, partial or failed),
+`local_review` and global `coverage` with planned, completed, failed,
+skipped, pending and attempts counts. Only parts containing reviewable
+text count toward local coverage. Valid empty proposal lists count as
+completed, not as errors. Token usage describes logical calls; attempts
+include retries. `stopped_by` records the first permanent failure, if any.
+Coverage measures review responses, not whether every individual
+proposal or comment passed the existing document-integrity checks.
+The legacy `succeeded` flag remains true when a result is delivered,
+including an explicitly partial review.
+
+An entirely failed nonempty local review yields no downloadable file,
+even if the global phase succeeded. After at least one valid local
+response, independent results are preserved when other required parts
+or the optional global phase fail. The status endpoint and download
+header `X-JBG-Review-Outcome` distinguish complete and partial results.
+Partial files are published under a distinct result suffix so a service
+restart cannot turn them into complete results. The GUI marks the
+download as partial; Word includes a mandatory partial-review notice
+even when the optional About section was unchecked. Failure to insert
+that notice or to publish the file fails the job. A successful response
+with no proposals still yields a complete result when all required
+parts completed. Detailed reason and coverage presentation in the GUI
+is implemented in 10D.
+
+### Visible review outcomes (patch 10D)
+
+Once a job is terminal, status responses and the opt-in run summary
+include a shared `review_details` object (or null when unavailable).
+It contains the overall outcome, independent local/global phase states
+(complete, partial, failed, skipped, no_text, not_requested or unknown),
+validated coverage counts, deduplicated safe error codes/messages and
+the first permanent stop. A successful response with no proposals is
+different from a document with no reviewable text. These counts refer to
+model review parts, not the percentage of words, the quality of the
+document or the number of proposals that were applied. A result-write
+failure remains a failed job even if both model reviews completed.
+
+The GUI shows only its normal green completion message after a fully
+successful download. For partial or failed reviews and failed downloads,
+a modal dialog shows the available coverage and safe reasons; dismiss
+with Stäng or Escape. Failed uploads or unknown polling status continue
+to use the existing inline messages. The partial warning and filename
+remain unchanged. The same
+coverage/reasons appear in the optional Word report and in the mandatory
+minimal partial-result notice when the report option is off. The Word
+report also distinguishes accepted global findings from rendered
+comments. Existing tracked insertion, anchor and quality guards stay
+unchanged.
+
+A small `<job_id>.review.json` companion stored in the results directory
+contains only validated counts, fixed phase states, error codes and
+catalogue-owned messages. It is not the opt-in full run summary and
+contains no filename, document text, prompt, key or upstream error.
+It is written before the result is published, removed with the result on
+download or by the existing one-hour cleanup threshold, and removed on
+publication failure. If it is missing, invalid, or cannot be written,
+the result filename still governs complete/partial outcome; the GUI
+states that detailed information is unavailable. A failed job is not
+persisted as a downloadable result; loss of that job's in-memory status
+still leaves the existing unknown-job polling behavior. No metadata can
+authorize publication or downgrade a partial result to complete.
+The optional dependency-free GUI regression check is
+`node tests/test_review_outcome_gui.cjs` (when Node.js is installed).
+
+Diagnostic retention remains opt-in for
+the uploaded document and content-bearing JSON files; the failure contract
+never includes raw upstream payloads even in debug mode. Third-party SDK
+debug logging, if explicitly enabled outside the application, is not
+covered by this application-owned logging contract.
 
 ---
 
@@ -214,7 +347,7 @@ When enabled, a section is added last in the document, on a new page:
 
 The section follows the same rules in every document: it is placed after all existing content, has an unnumbered heading in a heading style taken from the document (numbering is switched off if the style is numbered; bold text if the document has no heading styles), and in tracked mode it is one tracked insertion, so rejecting it restores the original document exactly. A hidden bookmark marks it, so a new run skips and replaces it instead of adding a second one.
 
-When the section is off but LIX is on, LIX is added as a comment on the document's title instead (the first paragraph in the Title style, otherwise the first body paragraph with text).
+When the section is off but LIX is on, LIX is added as a comment on the document's title instead (the first paragraph in the Title style, otherwise the first body paragraph with text). A partial result still includes the mandatory minimal warning described above, even when the optional full section is off.
 
 ---
 
@@ -295,7 +428,7 @@ accepted proposals rather than reusing an old trimmed structure.
 | What | Kept |
 |---|---|
 | The uploaded Word file and its JSON files | deleted as soon as the run is finished, also after an error |
-| The result file | deleted as soon as it has been downloaded; at most 1 hour if it is never downloaded |
+| The result file and sanitized review-details companion | deleted after download; otherwise eligible for cleanup after 1 hour |
 | Logs (`logs/<job_id>.log`) | 30 days; they contain no document text, only element ids, reasons and text lengths |
 | Unpacked working copies of the Word file | deleted as soon as each step is done |
 | A job's status in memory | 1 hour after the job finished (24 hours for unfinished jobs) |
@@ -317,13 +450,22 @@ Settings in `.env` (see `.env_template`):
 | `JBG_MAX_PARALLEL_MODEL_CALLS` | Simultaneous local model calls (default 4; 1 = in sequence) |
 | `JBG_KEEP_DEBUG_DATA` | `1` keeps uploads and JSON files after the run and shows document text in the logs (development only; default off) |
 
-Model calls are retried automatically on rate limits, server errors and timeouts (4 retries, handled by the OpenAI library). The logged-in user name comes from the `X-MS-CLIENT-PRINCIPAL-NAME` header set by Azure App Service authentication.
+Model calls use the bounded application-owned transient retry policy and shared stop signal described above (at most four retries per logical call). The logged-in user name comes from the `X-MS-CLIENT-PRINCIPAL-NAME` header set by Azure App Service authentication.
 
 ### Version
 
 The page shows the version under the title, e.g. "Version 1.0.0 · a1b2c3d (dev)", and the same information is saved in `<file>_run_summary.json` and in "Om klarspråkningen", so every result can be traced to the code that produced it.
 
 - The version number is in the file `VERSION`; update it by hand for each release.
+- Version 1.2.3 adds a metadata-only model/key check at upload,
+  safe runtime error classification, bounded per-call transient retries
+  and a shared stop signal across local/global review on permanent errors.
+  Explicit complete, partial and failed outcomes distinguish valid empty
+  results from failed reviews. Partial Word results always include a
+  warning; safe coverage and reasons are available in the diagnostic
+  summary, optional Word report and failure-only GUI modal. Existing
+  document-integrity and deployment gates are unchanged. See
+  [implementation notes](IMPLEMENTATION_NOTES.md#patch-10e--release-123).
 - Version 1.2.2 is a release-stability update: isolated regression tests,
   fail-closed local startup, mandatory CI tests, commit-based release ZIPs
   and verified artifact handoff, with selective GitHub Actions upgrades.
@@ -350,6 +492,7 @@ JBGLangImprover/
 │       ├── JBGLangImprovSuggestorAI.py    local review and checks
 │       ├── JBGGlobalAnalyzerAI.py         global review and its validation
 │       ├── JBGModelClient.py              OpenAI client, retries, parallel limit
+│       ├── JBGReviewOutcome.py            Sanitized terminal coverage and reasons
 │       ├── JBGUsageTracker.py             token counting
 │       ├── JBGChangePlanner.py, JBGTokenDiffEngine.py
 │       ├── JBGTrackedChangesRenderer.py, JBGSimpleMarkupRenderer.py
@@ -427,7 +570,7 @@ Web-app tests use `tests.runtime_isolation.isolated_app()` (or the pytest
 directory with its own uploads, results, logs and jobs. Close TestClient
 instances before the context exits. The actual retention and download logic
 runs against those temporary files only. The full pytest suite disables
-inherited diagnostic flags and .env loading, blocks unmocked OpenAI clients,
+inherited diagnostic flags and .env loading, blocks unmocked synchronous and asynchronous OpenAI clients,
 and restores environment overrides after each test. Tests may explicitly
 enable diagnostics only in test-owned locations. Run serially within each
 process; these app tests temporarily change process-global paths and cwd.
@@ -497,12 +640,14 @@ isolation tests run on both platforms. Neither test deploys, installs dependenci
 starts the actual service. Verify the real Actions/Azure run on dev
 before promoting to prod.
 
-### Dev release acceptance checklist (1.2.2 / patch 9E)
+### Dev release acceptance checklist (1.2.3 / patch 10E)
 
 1. In the project's venv, run `python -m pytest -q -rs` on the release
    branch, review the results and skip reasons, and check `git diff --check`.
-   Confirm `VERSION` is 1.2.2 and only the intended release changes are
-   present. Commit and push the feature branch.
+   Confirm `VERSION` is 1.2.3 and only the four intended documentation/
+   version files were changed by 10E. If Node.js is available, also run
+   `node tests/test_review_outcome_gui.cjs`; this dependency-free simulated
+   GUI check is not a new CI requirement. Commit and push the feature branch.
 2. Update `dev` from its remote with a fast-forward-only pull. Merge the
    tested feature branch, review the resulting commit and push `dev`
    to trigger the dev workflow. Do not push or merge `prod`.
@@ -514,27 +659,37 @@ before promoting to prod.
    investigate before retrying or promoting.
 4. Open the deployed dev service. Check `GET /healthz` returns HTTP 200
    and `{"ok": true}`. In `GET /config`, verify the `version` object's
-   `version`, `commit`, `branch` and `environment` match 1.2.2, the
+   `version`, `commit`, `branch` and `environment` match 1.2.3, the
    deployed Git SHA and dev. The version label below the GUI title must
-   agree (version, short commit and dev).
+   agree (version, short commit and dev). Reload the page if assets are cached.
 5. With an authorized model/key, process a small non-sensitive DOCX
-   (preferably with body text and a footnote), using tracked changes
-   and motivations; check normal progress, successful download,
-   readable Word output and intact footnote references/numbering. If
-   included, check the program version in "Om klarspråkningen" and the
-   run summary. This is a functional smoke test, not a new linguistic
-   quality measurement or a full regression run.
-6. Record the dev commit, Actions run URL, test/skip results and smoke-test
-   outcome. Only after these checks pass clean up the merged feature
-   branch. Close the pending dev acceptance item in the next documentation
-   update; do not trigger another deployment solely to tick that item.
+   (preferably with body text and a footnote), using tracked changes,
+   motivations, global review and the optional About section. Check normal
+   progress, successful download with the ordinary green status and no
+   modal, readable Word output and intact footnote references/numbering.
+   Check the program version and review coverage in the Word report.
+   With diagnostic retention explicitly enabled only in an authorized test
+   environment, the summary should agree. This is a functional smoke test,
+   not a new linguistic quality measurement or a full regression run.
+6. Optionally preview the partial/failure-only modal via the browser console
+   in an isolated test page using simulated details, for example
+   `showReviewDetails(null, "failed", {message: "Simulerat fel – endast för test."})`.
+   Confirm that it closes with Stäng/Escape. This exercises the presentation
+   only; the automated mocked tests cover runtime failures and publication.
+   Do not intentionally exhaust real quota or send confidential documents.
+7. Record the dev commit, Actions run URL, test/skip results and smoke-test
+   outcome. Only after these checks pass clean up the merged feature branch.
+   Close the pending dev acceptance items in the next documentation update;
+   do not trigger another deployment solely to tick those items.
    Production promotion requires a separate decision.
 
-The 9E patch changes only release documentation and `VERSION`.
-The first dev build at `bc3c90e` stopped at the Linux workflow regression
-tests before packaging/deployment; 9E.1 corrects the test harness without
-changing the workflow gates, application or 1.2.2 version. Dev acceptance
-remains pending until the corrected run and smoke test pass.
+Patch 10E changes only release documentation and `VERSION`. At preparation,
+the maintainer had verified 10A–D and 10D.1 locally; dev deployment of 1.2.3
+had not yet been performed. The prior 1.2.2 corrected technical dev run
+(`82edddc`) succeeded after the 9E.1 Linux fixture correction. Its separate
+practical smoke-test outcome was not recorded. The Azure Login v2 Node
+runtime warning remains a separate backlog item; 10E does not change
+authentication or workflow versions.
 
 ---
 

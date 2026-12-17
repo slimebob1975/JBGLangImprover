@@ -1,4 +1,6 @@
 import logging
+import io
+from docx import Document
 from pathlib import Path
 from unittest.mock import patch
 
@@ -8,6 +10,8 @@ from fastapi.testclient import TestClient
 from tests.runtime_isolation import ROOT
 from app.src.JBGEditLevel import get_edit_profile, edit_level_config, build_local_prompt, PROMPT_PROFILES
 from app.src.JBGLanguageImprover import JBGLanguageImprover
+from app.src.JBGModelClient import ReviewParts
+from app.src.JBGReviewFailures import ReviewFailure, ReviewFailed
 
 
 @pytest.mark.parametrize('level,key', [(1,'very_conservative'), (20,'very_conservative'),
@@ -48,10 +52,14 @@ def test_upload_passes_level_and_builds_local_prompt(main, level, key):
         data['edit_level'] = str(level)
     result = Path(main.UPLOAD_DIR) / 'mock-result.docx'
     result.write_bytes(b'test')
-    with patch.object(main, 'JBGLanguageImprover') as mock, TestClient(main.app) as client:
+    buffer = io.BytesIO()
+    Document().save(buffer)
+    with patch.object(main, 'JBGLanguageImprover') as mock, \
+         patch('app.src.JBGOpenAIPreflight.openai.AsyncOpenAI'), TestClient(main.app) as client:
         mock.return_value.run.return_value = str(result)
+        mock.return_value.run_summary.review_outcome = 'complete'
         response = client.post('/upload/', data=data,
-            files={'file':('test.docx', b'test')})
+            files={'file':('test.docx', buffer.getvalue())})
     assert response.status_code == 200
     assert main.jobs_lang[response.json()['job_id']]['error'] is None
     kwargs = mock.call_args.kwargs
@@ -105,13 +113,22 @@ def test_local_suggestor_receives_profile_and_reports_usage(tmp_path, level, suc
     with patch('app.src.JBGLanguageImprover.JBGLangImprovSuggestorAI') as mock:
         ai = mock.return_value
         ai.json_suggestions = ai.filtered_review = ai.validated_suggestions = []
+        ai.review_failures = []
+        ai.review_parts = ReviewParts({1})
         def simulate():
             if success:
+                ai.review_parts.mark(1, "completed")
                 improver.usage_tracker.record('local', 'test', None)
             else:
+                ai.review_parts.mark(1, "failed")
+                ai.review_failures.append(ReviewFailure("openai_request_failed", "local", "request", 1))
                 improver.usage_tracker.record_failure('local', 'test')
         ai.suggest_changes_token_aware_batching.side_effect = simulate
-        improver._generate_suggestions()
+        if success:
+            improver._generate_suggestions()
+        else:
+            with pytest.raises(ReviewFailed):
+                improver._generate_suggestions()
         assert mock.call_args.kwargs['prompt_policy'] == build_local_prompt('base policy', level)
     assert improver.run_summary.edit_level_applied is expected
 

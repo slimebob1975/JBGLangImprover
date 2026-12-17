@@ -163,6 +163,38 @@ function applyTemperaturePolicy() {
     }
 }
 
+// Only application-owned codes (and their assigned HTTP statuses) are
+// trusted as a rejection before a job was created. Never display raw
+// response text or unlock an uncertain/running job.
+const uploadRejectionMessages = {
+    openai_key_missing: [400, "Ange en OpenAI API-nyckel."],
+    openai_model_missing: [400, "Välj en språkmodell."],
+    openai_key_rejected: [400, "OpenAI godkände inte API-nyckeln. Kontrollera nyckeln."],
+    openai_model_unavailable: [400, "OpenAI gav inte åtkomst till vald modell eller modellinformationen. Kontrollera nyckelns behörighet eller välj en annan modell."],
+    openai_quota: [429, "OpenAI-kontots tillgängliga kvot är förbrukad. Kontrollera fakturering och budget."],
+    openai_rate_limit: [429, "OpenAI begränsar antalet anrop just nu. Försök igen om en stund."],
+    openai_connection: [503, "Kunde inte nå OpenAI i tid. Försök igen om en stund."],
+    openai_unavailable: [503, "OpenAI är tillfälligt otillgängligt. Försök igen om en stund."],
+    openai_check_failed: [503, "Kunde inte kontrollera API-nyckeln och modellen. Kontrollera inställningarna och försök igen."],
+    upload_file_invalid: [400, "Välj en giltig Word-fil (.docx)."],
+    upload_settings_invalid: [400, "Kontrollera inställningarna för granskningen."],
+    upload_form_invalid: [422, "Kontrollera filen och inställningarna för granskningen."],
+    upload_prompt_invalid: [400, "Instruktionen innehåller otillåtna markörer. Kontrollera instruktionen."],
+    upload_unavailable: [503, "Tjänsten kan inte förbereda språkgranskningen just nu. Försök igen senare."],
+};
+
+async function readUploadRejection(response) {
+    if (![400, 422, 429, 503].includes(response.status)) return "";
+    try {
+        const code = (await response.json())?.detail?.code;
+        if (typeof code !== "string" || !Object.hasOwn(uploadRejectionMessages, code)) return "";
+        const [status, message] = uploadRejectionMessages[code];
+        return status === response.status ? message : "";
+    } catch {
+        return "";
+    }
+}
+
 document.getElementById("uploadForm").addEventListener("submit", async (e) => {
     e.preventDefault();
 
@@ -188,7 +220,7 @@ document.getElementById("uploadForm").addEventListener("submit", async (e) => {
         return;
     }
 
-    lockUI();
+    const restoreRejectedUpload = lockUI();
     startProcessing();
 
     const formData = new FormData();
@@ -210,7 +242,15 @@ document.getElementById("uploadForm").addEventListener("submit", async (e) => {
             body: formData
         });
 
-        if (!res.ok) throw new Error(`Upload failed: ${res.status}`);
+        if (!res.ok) {
+            const message = await readUploadRejection(res);
+            if (message) {
+                restoreRejectedUpload();
+                updateStatus(message + " Ingen språkgranskning startades.", "status-error");
+                return;
+            }
+            throw new Error(`Upload failed: ${res.status}`);
+        }
         const { job_id, original_filename } = await res.json();
         if (!job_id || !original_filename) throw new Error("Invalid upload response");
         await pollForResult(job_id, original_filename);
@@ -233,15 +273,19 @@ async function pollForResult(jobId, originalFilename) {
             const data = await res.json();
             if (data.error) {
                 updateStatus(data.status || "Ett fel uppstod vid språkgranskningen.", "status-error");
+                showReviewDetails(data.review_details, "failed", {message: data.status});
                 return;
             }
             if (!res.ok || typeof data.done !== "boolean") {
                 throw new Error("Invalid status response");
             }
+            if (data.done && !["complete", "partial"].includes(data.outcome)) {
+                throw new Error("Unknown review outcome");
+            }
             consecutiveFailures = 0;
             if (data.done) {
-                updateStatus("Hämtar resultatfilen…", "status-info");
-                await downloadResult(jobId, originalFilename);
+                updateStatus(data.outcome === "partial" ? "Hämtar delvis granskat dokument…" : "Hämtar resultatfilen…", "status-info");
+                await downloadResult(jobId, originalFilename, data.outcome, data.review_details);
                 return;
             }
             updateStatus(data.status || "Dokumentet granskas och bearbetas.", "status-info");
@@ -256,11 +300,14 @@ async function pollForResult(jobId, originalFilename) {
     }
 }
 
-async function downloadResult(jobId, originalFilename) {
+async function downloadResult(jobId, originalFilename, outcome, details) {
     try {
         const response = await fetch(`/download/${jobId}`);
         if (!response.ok || !response.headers.get("content-type")?.includes("application/vnd.openxmlformats-officedocument.wordprocessingml.document")) {
             throw new Error("Invalid download response");
+        }
+        if (response.headers.get("X-JBG-Review-Outcome") !== outcome) {
+            throw new Error("Unexpected review outcome");
         }
         const blob = await response.blob();
         const a = document.createElement("a");
@@ -268,15 +315,81 @@ async function downloadResult(jobId, originalFilename) {
 
         const extension = originalFilename.slice(originalFilename.lastIndexOf("."));
         const base = originalFilename.slice(0, originalFilename.lastIndexOf("."));
-        a.download = `${base}_klarspråkad${extension}`;
+        const partial = outcome === "partial";
+        a.download = `${base}${partial ? "_delvis_klarspråkad" : "_klarspråkad"}${extension}`;
 
         a.click();
 
-        updateStatus("✅ Färdig! Filen laddades ner.", "status-success");
+        if (partial) {
+            updateStatus("Delvis granskat dokument laddades ner. Alla delar kunde inte granskas.", "status-warning");
+            showReviewDetails(details, outcome);
+        } else {
+            updateStatus("✅ Färdig! Filen laddades ner.", "status-success");
+        }
     } catch (err) {
         console.error("Download failed:", err);
         updateStatus("❌ Kunde inte hämta resultatfil.", "status-error");
+        showReviewDetails(details, outcome, {downloadFailed: true});
     }
+}
+
+// Use textContent, never insert the server response as HTML.
+function showReviewDetails(details, outcome, {downloadFailed = false, message = ""} = {}) {
+    // Successful full reviews need only the ordinary green status line.
+    if (outcome === "complete" && !downloadFailed) return;
+
+    const panel = document.getElementById("reviewDetails");
+    const list = document.getElementById("reviewDetailsLines");
+    const title = document.getElementById("reviewDetailsTitle");
+    const intro = document.getElementById("reviewDetailsMessage");
+    panel.dataset.kind = downloadFailed || outcome === "failed" ? "error" : "warning";
+    if (downloadFailed) {
+        title.textContent = "Resultatfilen kunde inte hämtas";
+        intro.textContent = "Granskningens omfattning visas nedan, men ingen resultatfil kunde laddas ner.";
+    } else if (outcome === "failed") {
+        title.textContent = "Granskningen misslyckades";
+        intro.textContent = typeof message === "string" && message ? message : "Ingen resultatfil kunde levereras.";
+    } else {
+        title.textContent = "Delvis genomförd granskning";
+        intro.textContent = "Delresultatet har laddats ner. Alla delar kunde inte granskas.";
+    }
+    list.replaceChildren();
+    function line(text) {
+        const item = document.createElement("li");
+        item.textContent = text;
+        list.append(item);
+    }
+    const names = {local: "Lokal granskning", global: "Global granskning", job: "Bearbetning"};
+    const states = {
+        complete: "Fullständigt genomförd", partial: "Delvis genomförd",
+        failed: "Misslyckad", skipped: "Hoppades över", no_text: "Ingen granskningsbar text",
+        unknown: "Täckningsuppgifter saknas", not_requested: "Inte vald"
+    };
+    if (!details || details.outcome !== outcome) {
+        line(outcome === "failed" ? "Detaljerad granskningsinformation saknas."
+            : "Detaljerad granskningsinformation saknas. Kontrollera resultatfilen om en sådan levererades.");
+    } else {
+        for (const phase of ["local", "global"]) {
+            const row = details[phase];
+            let message = (Object.hasOwn(states, row?.state) ? states[row.state] : states.unknown) + ".";
+            const counts = row?.coverage;
+            if (counts && ["completed", "planned", "failed", "skipped", "pending"].every(
+                key => Number.isSafeInteger(counts[key]) && counts[key] >= 0) && counts.planned > 0) {
+                message += ` ${counts.completed} av ${counts.planned} delar granskade. ${counts.failed} misslyckades, ${counts.skipped} hoppades över.`;
+                if (counts.pending) message += ` ${counts.pending} delar saknar slutstatus.`;
+            }
+            line(`${names[phase]}: ${message}`);
+        }
+        if (Array.isArray(details.reasons)) {
+            for (const reason of details.reasons) {
+                if (Object.hasOwn(names, reason?.phase) && typeof reason.message === "string") {
+                    line(`Felorsak – ${names[reason.phase]}: ${reason.message}`);
+                }
+            }
+        }
+        if (details.stopped_by) line("Nya anrop stoppades efter ett permanent API-fel. Redan påbörjade anrop fick avslutas.");
+    }
+    if (!panel.open) panel.showModal();
 }
 
 let processingTimer = null;
@@ -288,7 +401,10 @@ function startProcessing() {
     const started = performance.now();
     const elapsed = document.getElementById("processingElapsed");
     document.getElementById("status").textContent = "";
-    document.getElementById("processingDetail").textContent = "Dokumentet skickas till tjänsten…";
+    const reviewDialog = document.getElementById("reviewDetails");
+    if (reviewDialog.open) reviewDialog.close();
+    document.getElementById("reviewDetailsLines").replaceChildren();
+    document.getElementById("processingDetail").textContent = "Dokumentet skickas och API-nyckeln och modellen kontrolleras…";
     document.getElementById("processingLevel").textContent =
         `Bearbetningsnivå: ${document.getElementById("editLevelDisplay").textContent}`;
     function tick() {
@@ -319,15 +435,14 @@ function updateStatus(message, className) {
     status.textContent = message;
 }
 
-// Formuläret låses när en körning startar och förblir låst även när den är
-// klar eller har misslyckats. En ny körning kräver att sidan laddas om
-// (se tipset om Ctrl-Shift-R i sidfoten).
+// En startad eller osäker körning behåller spärren. Endast en bekräftad
+// avvisning före jobbstart får återställa formulärets tidigare tillstånd.
 function lockUI() {
     const ids = ["documentFile", "apiKey", "model", "editablePrompt", "editLevel", "temperature", "includeMotivations", "globalReview", "includeAboutSection", "computeLix", "simpleMarking", "trackedChanges", "button"];
-    ids.forEach(id => {
-        const el = document.getElementById(id);
-        if (el) el.disabled = true;
-    });
+    const controls = ids.map(id => document.getElementById(id)).filter(Boolean);
+    const previous = controls.map(el => [el, el.disabled]);
+    controls.forEach(el => { el.disabled = true; });
+    return () => previous.forEach(([el, disabled]) => { el.disabled = disabled; });
 }
 
 

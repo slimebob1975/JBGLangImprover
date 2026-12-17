@@ -81,6 +81,7 @@ class AppRetentionTests(unittest.TestCase):
         client = SimpleNamespace(chat=SimpleNamespace(completions=SimpleNamespace(create=lambda **k: SimpleNamespace(
             choices=[SimpleNamespace(message=SimpleNamespace(content="[]"))], usage=None))))
         with mock.patch.object(suggestor_module.openai, "OpenAI", return_value=client), \
+             mock.patch("app.src.JBGOpenAIPreflight.openai.AsyncOpenAI"), \
              mock.patch.dict(os.environ, {DEBUG_ENV_VAR: debug}):
             response = self.client.post("/upload/", data={
                 "api_key": "sk-test", "model": "test-model", "editable_prompt": editable,
@@ -115,6 +116,7 @@ class AppRetentionTests(unittest.TestCase):
         self.assertEqual(response.status_code, 200)
         self.assertTrue(response.content.startswith(b"PK"))
         self.assertFalse(os.path.exists(result))
+        self.assertFalse(any(Path(p).exists() for p in self.main.detail_paths(job_id)))
 
     def test_cleanup_removes_old_files_and_prunes_jobs(self):
         main = self.main
@@ -124,6 +126,8 @@ class AppRetentionTests(unittest.TestCase):
         expired = [
             (Path(main.UPLOAD_DIR) / "old_upload.docx", old),
             (Path(main.RESULTS_DIR) / "old.result.docx", old),
+            (Path(main.RESULTS_DIR) / "old.review.json", old),
+            (Path(main.RESULTS_DIR) / "old.review.pending", old),
             (Path(main.LOG_DIR) / "old.log", very_old),
         ]
         retained = [

@@ -15,7 +15,7 @@ from app.src import JBGLangImprovSuggestorAI as suggestor_module
 from app.src.JBGGlobalAnalyzerAI import JBGGlobalAnalyzerAI
 from app.src.JBGLangImprovSuggestorAI import JBGLangImprovSuggestorAI
 from app.src.JBGLanguageImprover import JBGLanguageImprover
-from app.src.JBGModelClient import MODEL_CALL_MAX_RETRIES
+from app.src.JBGModelClient import SDK_MAX_RETRIES
 from tests.test_about_section import build_iaf_like_document
 
 
@@ -52,7 +52,7 @@ class RetriesInsteadOfPauseTests(unittest.TestCase):
     def tearDown(self):
         self.temp_dir.cleanup()
 
-    def test_local_review_uses_sdk_retries_and_never_sleeps(self):
+    def test_local_review_disables_sdk_retries_and_never_sleeps_on_success(self):
         with mock.patch.object(suggestor_module.openai, "OpenAI", return_value=_client("[]")) as factory, \
              mock.patch("time.sleep", side_effect=AssertionError("fixed pause")):
             suggestor = JBGLangImprovSuggestorAI(api_key="k", model="m", prompt_policy="p",
@@ -60,14 +60,14 @@ class RetriesInsteadOfPauseTests(unittest.TestCase):
             suggestor.load_structure(str(self.structure_path))
             suggestor.suggest_changes_token_aware_batching(max_tokens_per_call=500)
         self.assertGreater(len(suggestor._chunk_elements(suggestor.json_structured_document["elements"], 500)), 1)
-        factory.assert_called_with(api_key="k", max_retries=MODEL_CALL_MAX_RETRIES)
+        factory.assert_called_with(api_key="k", max_retries=SDK_MAX_RETRIES)
 
-    def test_global_review_uses_sdk_retries(self):
+    def test_global_review_disables_sdk_retries(self):
         with mock.patch.object(analyzer_module.openai, "OpenAI", return_value=_client('{"findings": []}')) as factory:
             JBGGlobalAnalyzerAI("k", "m", 1, self.logger, policy="p").analyze(
                 {"elements": [{"type": "paragraph", "element_id": "paragraph_1", "text": "Text.", "doc_order": 1}]}
             )
-        factory.assert_called_with(api_key="k", max_retries=MODEL_CALL_MAX_RETRIES)
+        factory.assert_called_with(api_key="k", max_retries=SDK_MAX_RETRIES)
 
     def test_status_message_for_one_and_several_calls(self):
         messages = []

@@ -31,11 +31,14 @@ def safe_test_defaults():
     """
     with mock.patch.dict(os.environ, SAFE_ENV), \
          mock.patch("dotenv.load_dotenv", return_value=False), \
-         mock.patch("openai.OpenAI", side_effect=AssertionError("Unmocked model call in test")) as guard:
+         mock.patch("app.src.JBGModelClient._default_retry_delay", return_value=0), \
+         mock.patch("openai.OpenAI", side_effect=AssertionError("Unmocked model call in test")) as guard, \
+         mock.patch("openai.AsyncOpenAI", side_effect=AssertionError("Unmocked async model call in test")) as async_guard:
         try:
             yield
         finally:
             guard.assert_not_called()
+            async_guard.assert_not_called()
 
 
 def _close_run_loggers(log_dir):

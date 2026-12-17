@@ -30,7 +30,7 @@ from pathlib import Path
 sys.path.insert(0, sys.argv[1])
 modules = [
     "test_build_info", "test_data_retention", "test_default_prompt_protections",
-    "test_gui_defaults", "test_user_display", "test_runtime_isolation",
+    "test_gui_defaults", "test_user_display", "test_runtime_isolation", "test_openai_preflight", "test_review_failures",
 ]
 if importlib.util.find_spec("pytest") is not None:
     modules.append("test_edit_level")
@@ -89,3 +89,9 @@ assert not any(Path(name).exists() for name in ("uploads", "results", "logs"))
                 with self.assertRaisesRegex(AssertionError, "Unmocked model call"):
                     openai.OpenAI(api_key="test")
         self.assertIs(openai.OpenAI, original)
+        original_async = openai.AsyncOpenAI
+        with self.assertRaises(AssertionError):
+            with safe_test_defaults():
+                with self.assertRaisesRegex(AssertionError, "Unmocked async model call"):
+                    openai.AsyncOpenAI(api_key="test")
+        self.assertIs(openai.AsyncOpenAI, original_async)

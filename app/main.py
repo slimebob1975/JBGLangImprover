@@ -1,5 +1,8 @@
 from fastapi import FastAPI, File, UploadFile, Request, Form, Response, BackgroundTasks
 from fastapi.responses import FileResponse, HTMLResponse, JSONResponse
+from fastapi.exceptions import RequestValidationError
+from fastapi.exception_handlers import request_validation_exception_handler
+from starlette.concurrency import run_in_threadpool
 from starlette.background import BackgroundTask
 from contextlib import asynccontextmanager
 import asyncio
@@ -8,14 +11,20 @@ from fastapi.templating import Jinja2Templates
 from dotenv import load_dotenv
 from starlette.middleware.base import BaseHTTPMiddleware
 import os, sys
+import math
+from zipfile import ZipFile, BadZipFile
 from urllib.parse import unquote_plus
 import shutil
 import logging
+import json
 from datetime import datetime
 import time
 from app.src.JBGLanguageImprover import JBGLanguageImprover
 from app.src.JBGDataRetention import delete_files, keep_debug_data, run_file_paths
 from app.src.JBGBuildInfo import get_build_info
+from app.src.JBGOpenAIPreflight import FAILURES, check_openai_model, validate_model_settings
+from app.src.JBGReviewFailures import (FAILURES as REVIEW_FAILURES, ReviewFailure, ReviewFailed, as_review_failure)
+from app.src.JBGReviewOutcome import sanitize_review_details
 from app.src.JBGEditLevel import MIN_LEVEL, MAX_LEVEL, edit_level_config, get_edit_profile
 import uuid
 
@@ -236,12 +245,47 @@ def get_editable_prompt():
     editable_part, _, _ = load_prompt_parts(os.path.join(BASE_DIR, "policy", "prompt_policy.md"))
     return {"editable_prompt": editable_part}
 
+def reject_upload(code):
+    # All codes/messages are application-owned. No request values or upstream
+    # error details enter the response or ordinary logs on a rejected upload.
+    status, message = FAILURES[code]
+    logging.getLogger("jbg.preflight").warning("Upload rejected before job: code=%s", code)
+    return JSONResponse({"detail": {"code": code, "message": message}}, status_code=status)
+
+
+@app.exception_handler(RequestValidationError)
+async def safe_upload_validation_error(request: Request, exc: RequestValidationError):
+    if request.url.path == "/upload/":
+        return reject_upload("upload_form_invalid")
+    return await request_validation_exception_handler(request, exc)
+
+
+def valid_word_upload(file: UploadFile) -> bool:
+    # Preserve the original filename only if it is a safe single component.
+    # Inspect the ZIP directory, not document XML or extracted contents.
+    name = file.filename or ""
+    if (not name.lower().endswith(".docx") or len(name) <= 5
+            or any(c in name for c in '/\\<>:"|?*')
+            or any(ord(c) < 32 or ord(c) == 127 for c in name)):
+        return False
+    try:
+        with ZipFile(file.file) as archive:
+            for part in ("[Content_Types].xml", "word/document.xml"):
+                info = archive.getinfo(part)
+                if info.is_dir() or info.file_size == 0 or info.flag_bits & 1:
+                    return False
+        file.file.seek(0)
+        return True
+    except (BadZipFile, KeyError, OSError, ValueError):
+        return False
+
+
 @app.post("/upload/")
 async def upload_file(
     background_tasks: BackgroundTasks,
     file: UploadFile = File(...),
-    api_key: str = Form(...),
-    model: str = Form(...),
+    api_key: str = Form(""),
+    model: str = Form(""),
     editable_prompt: str = Form(""),
     temperature: float = Form(0.7),
     include_motivations: bool = Form(True),
@@ -251,28 +295,61 @@ async def upload_file(
     global_review: bool = Form(False),
     edit_level: int | None = Form(None, ge=MIN_LEVEL, le=MAX_LEVEL),
 ):
+    # FastAPI may spool multipart data temporarily, but no service runtime
+    # file, per-job logger, cleanup or job is created before these checks.
+    api_key, model = api_key.strip(), model.strip()
+    failure = validate_model_settings(api_key, model)
+    if failure:
+        return reject_upload(failure)
+    if docx_mode not in {"simple", "tracked"} or not math.isfinite(temperature) or not 0 <= temperature <= 1:
+        return reject_upload("upload_settings_invalid")
+    if not await run_in_threadpool(valid_word_upload, file):
+        return reject_upload("upload_file_invalid")
+
+    # Assemble and validate exactly the same prompt, but before any job
+    # or API metadata call. The prompt itself is never sent in preflight.
+    editable_part = editable_prompt.strip()
+    try:
+        default_editable, locked_before, locked_after = load_prompt_parts(os.path.join(BASE_DIR, "policy", "prompt_policy.md"))
+    except (OSError, ValueError):
+        return reject_upload("upload_unavailable")
+    full_prompt = f"{locked_before}\n\n{editable_part}\n\n{locked_after}"
+    try:
+        validate_prompt(full_prompt)
+    except ValueError:
+        return reject_upload("upload_prompt_invalid")
+    prompt_customized = _normalize_prompt(editable_part) != _normalize_prompt(default_editable)
     edit_profile = get_edit_profile(edit_level)
+
+    failure = await check_openai_model(api_key, model)
+    if failure:
+        return reject_upload(failure)
+
     # Generate job ID and paths
     job_id = str(uuid.uuid4())
     input_path = os.path.join(UPLOAD_DIR, job_id + "_" + file.filename)
-    output_path = os.path.join(RESULTS_DIR, f"{job_id}.result.docx")
+    output_path, partial_path, pending_path = result_paths(job_id)
     log_path = os.path.join(LOG_DIR, f"{job_id}.log")
 
-     # Register job with initial status
+    # Do not publish a job until persistence and logger setup have succeeded.
+    # A rejected upload may be retried only when no background job was started.
+    try:
+        with open(input_path, "wb") as f:
+            shutil.copyfileobj(file.file, f)
+        logger = setup_run_logger(log_path)
+        run_cleanup(logger)
+    except Exception:
+        delete_files([input_path], cleanup_logger)
+        return reject_upload("upload_unavailable")
+
     jobs_lang[job_id] = {
         "status": "✅ Fil uppladdad.",
         "done": False,
         "error": None,
+        "error_code": None,
         "created_at": time.time(),
     }
 
-    # Save uploaded file
-    with open(input_path, "wb") as f:
-        shutil.copyfileobj(file.file, f)
-
-    # Setup logger and cleanup old files
-    logger = setup_run_logger(log_path)
-    run_cleanup(logger)
     logger.info(f"📥 Received file: {file.filename}")
     logger.info(f"Saving to: {input_path}")
     logger.info(f"🌡️ Temperature: {temperature}")
@@ -285,12 +362,6 @@ async def upload_file(
                 edit_level, edit_profile.key if edit_profile else None)
     logger.info("Word-level tracked changes enabled by default (safe span fallback)")
 
-    # Extract prompt parts and validate
-    editable_part = editable_prompt.strip()
-    default_editable, locked_before, locked_after = load_prompt_parts(os.path.join(BASE_DIR, "policy", "prompt_policy.md"))
-    full_prompt = f"{locked_before}\n\n{editable_part}\n\n{locked_after}"
-    validate_prompt(full_prompt)
-    prompt_customized = _normalize_prompt(editable_part) != _normalize_prompt(default_editable)
     logger.info(f"✏️ Prompt customized: {prompt_customized}")
 
         # Background processing
@@ -300,6 +371,7 @@ async def upload_file(
             if job is not None:
                 job["status"] = message
 
+        improver = None
         try:
             improver = JBGLanguageImprover(
                 input_path=input_path,
@@ -319,28 +391,49 @@ async def upload_file(
                 edit_level=edit_level,
             )
             result = improver.run()
-            shutil.move(result, output_path)
+            try:
+                outcome = improver.run_summary.review_outcome
+                if outcome not in ("complete", "partial"):
+                    raise ValueError("Invalid completed review outcome")
+                # Stage in the results directory, then rename atomically. A
+                # crash during a cross-filesystem move cannot publish a file.
+                published_path = partial_path if outcome == "partial" else output_path
+                details = summary_review_details(improver, outcome)
+                shutil.move(result, pending_path)
+                # The companion contains only sanitized counts and stable
+                # codes. Write it before publication so a reader on another
+                # instance sees it when the authoritative result appears.
+                save_review_details(job_id, details, logger)
+                os.replace(pending_path, published_path)
+            except Exception:
+                failure = ReviewFailure("result_write_failed", "job", "result")
+                improver.mark_delivery_failure(failure)
+                raise ReviewFailed(failure) from None
 
             job = jobs_lang.get(job_id)
             if job is not None:
-                job["done"] = True
-                if not job.get("status"):
-                    job["status"] = "✅ Språkgranskning klar."
-                job["error"] = None
+                job.update(done=True, outcome=outcome, status=completed_message(outcome),
+                           error=None, error_code=None, review_details=details)
 
-        except Exception as e:
-            logger.error(f"Language improvement error for job {job_id}: {e}")
-            job = jobs_lang.setdefault(job_id, {})
-            job["done"] = True
-            job["error"] = str(e)
-            job["status"] = "Ett fel uppstod vid språkgranskningen."
+        except Exception as exc:
+            failure = as_review_failure(exc, "job", "pipeline")
+            failure.log(logger)
+            # Never serve a partial/stale result for a known failed job.
+            delete_files([output_path, partial_path, pending_path, *detail_paths(job_id)], logger)
+            job = jobs_lang.setdefault(job_id, {"created_at": time.time()})
+            job.update(done=True, outcome="failed", error=failure.message, error_code=failure.code,
+                       status=failure.message, review_details=summary_review_details(improver, "failed"))
         finally:
             # Uppladdningen och diagnostikfilerna (strukturfilen innehåller hela
             # dokumentets text) tas bort direkt, om de inte ska sparas för felsökning.
             if keep_debug_data():
                 logger.info("🔍 JBG_KEEP_DEBUG_DATA is set: upload and diagnostic files are kept")
             else:
-                deleted = delete_files(run_file_paths(input_path), logger)
+                # Also remove a partially rendered file left beside the upload
+                # if saving or moving the result failed.
+                suffix = "_tracked_changes" if docx_mode == "tracked" else "_simple_markup"
+                rendered_path = os.path.splitext(input_path)[0] + suffix + ".docx"
+                deleted = delete_files(run_file_paths(input_path) + [rendered_path], logger)
                 logger.info(f"🧹 Deleted {deleted} run files (upload and diagnostics)")
 
     background_tasks.add_task(run_language_improvement)
@@ -350,81 +443,141 @@ async def upload_file(
     "original_filename": file.filename
 })
 
+def failed_status(code, details=None):
+    # Reconstruct the public response from the application-owned catalogue
+    # rather than returning arbitrary strings from the in-memory job.
+    if not isinstance(code, str) or code not in REVIEW_FAILURES:
+        code = "review_failed"
+    message = REVIEW_FAILURES[code][1]
+    return JSONResponse(
+        {"done": True, "outcome": "failed", "status": message, "error": message, "error_code": code,
+         "review_details": sanitize_review_details(details, "failed")},
+        status_code=500,
+    )
+
+
+def result_paths(job_id):
+    return (
+        os.path.join(RESULTS_DIR, f"{job_id}.result.docx"),
+        os.path.join(RESULTS_DIR, f"{job_id}.partial.result.docx"),
+        os.path.join(RESULTS_DIR, f"{job_id}.pending"),
+    )
+
+
+def detail_paths(job_id):
+    return (
+        os.path.join(RESULTS_DIR, f"{job_id}.review.json"),
+        os.path.join(RESULTS_DIR, f"{job_id}.review.pending"),
+    )
+
+
+def summary_review_details(improver, outcome):
+    if improver is None:
+        return None
+    try:
+        summary = improver.run_summary.to_dict()
+        if isinstance(summary, dict):
+            return sanitize_review_details(summary.get("review_details"), outcome)
+    except Exception:
+        pass  # Missing diagnostics must not hide a successful result or safe failure.
+    return None
+
+
+def save_review_details(job_id, details, logger):
+    if details is None:
+        return
+    path, pending = detail_paths(job_id)
+    try:
+        # Keep a compact companion, NOT the opt-in run summary. Failure to
+        # save details must not prevent a correctly labelled Word result.
+        with open(pending, "w", encoding="utf-8") as file:
+            json.dump(details, file, ensure_ascii=False)
+        os.replace(pending, path)
+    except Exception:
+        logger.warning("Could not save safe review details")
+        delete_files([path, pending], logger)
+
+
+def published_review_details(job_id, outcome, job):
+    if job is not None:
+        details = sanitize_review_details(job.get("review_details"), outcome)
+        if details is not None:
+            return details
+    path, _ = detail_paths(job_id)
+    try:
+        with open(path, "rb") as file:
+            data = file.read(32769)
+        if len(data) > 32768:
+            return None
+        return sanitize_review_details(json.loads(data), outcome)
+    except (OSError, ValueError, UnicodeError, RecursionError):
+        return None
+
+
+def published_result(job_id):
+    complete, partial, _ = result_paths(job_id)
+    if os.path.isfile(complete) and os.path.isfile(partial):
+        return None, None  # conflicting outcome: fail closed
+    if os.path.isfile(partial):
+        return partial, "partial"
+    if os.path.isfile(complete):
+        return complete, "complete"
+    return None, None
+
+
+def completed_message(outcome):
+    return ("Delvis granskning klar. Alla delar kunde inte granskas."
+            if outcome == "partial" else "Språkgranskning klar.")
+
+
 @app.get("/status/{job_id}")
 def check_status(job_id: str):
-    output_path = os.path.join(RESULTS_DIR, f"{job_id}.result.docx")
     job = jobs_lang.get(job_id)
-
-    # If we know about the job, use that as source of truth
     if job is not None:
-        # Error recorded
-        if job.get("error"):
-            return JSONResponse(
-                {
-                    "done": True,
-                    "status": job.get("status") or "Ett fel uppstod vid språkgranskningen.",
-                    "error": job["error"],
-                },
-                status_code=500,
-            )
-
-        # Not done yet
+        if job.get("error") or job.get("error_code"):
+            return failed_status(job.get("error_code"), job.get("review_details"))
         if not job.get("done"):
             return JSONResponse(
-                {
-                    "done": False,
-                    "status": job.get("status") or "🔄 Bearbetar dokument...",
-                },
+                {"done": False, "status": job.get("status") or "Bearbetar dokument..."},
                 status_code=202,
             )
 
-        # Done according to job state → we expect file to exist
-        if not os.path.exists(output_path):
-            return JSONResponse(
-                {
-                    "done": True,
-                    "status": "Jobbet är markerat som klart men resultatfilen saknas.",
-                    "error": "Result file missing",
-                },
-                status_code=500,
-            )
-
-        return {
-            "done": True,
-            "status": job.get("status") or "Språkgranskning klar.",
-        }
-
-    # If job is not in memory (e.g. another instance), fall back to file existence
-
-    if os.path.exists(output_path):
-        return {
-            "done": True,
-            "status": "Språkgranskning klar.",
-        }
-
-    # No job and no file: assume processing (or very early state)
+    output_path, outcome = published_result(job_id)
+    if output_path and (job is None or job.get("outcome", outcome) == outcome):
+        return {"done": True, "outcome": outcome, "status": completed_message(outcome),
+                "review_details": published_review_details(job_id, outcome, job)}
+    if job is not None:
+        return failed_status("result_file_missing")
+    # Keep the existing unknown-job polling contract (may be another instance).
     return JSONResponse(
-        {
-            "done": False,
-            "status": "🔄 Bearbetar dokument...",
-        },
+        {"done": False, "status": "Bearbetar dokument..."},
         status_code=202,
     )
 
 
 @app.get("/download/{job_id}")
 def download_result(job_id: str):
-    output_path = os.path.join(RESULTS_DIR, f"{job_id}.result.docx")
-    if not os.path.exists(output_path):
+    job = jobs_lang.get(job_id)
+    if job is not None:
+        if job.get("error") or job.get("error_code"):
+            return failed_status(job.get("error_code"), job.get("review_details"))
+        if not job.get("done"):
+            return JSONResponse({"error": "Result not found yet"}, status_code=202)
+    output_path, outcome = published_result(job_id)
+    if not output_path or (job is not None and job.get("outcome", outcome) != outcome):
+        if job is not None:
+            return failed_status("result_file_missing")
         return {"error": "Result not found yet"}
-    # Resultatet tas bort när det har skickats; en timme är reservgränsen för
-    # resultat som aldrig hämtas (se run_cleanup).
+
+    filename = f"{job_id}.partial.docx" if outcome == "partial" else f"{job_id}.docx"
     return FileResponse(
         path=output_path,
-        filename=f"{job_id}.docx",
+        filename=filename,
+        headers={"X-JBG-Review-Outcome": outcome},
         media_type="application/vnd.openxmlformats-officedocument.wordprocessingml.document",
-        background=BackgroundTask(delete_files, [output_path], cleanup_logger),
+        background=BackgroundTask(delete_files, [output_path, *detail_paths(job_id)], cleanup_logger),
     )
+
 
 @app.get("/healthz")
 def healthz():

@@ -398,3 +398,319 @@ decision. No production deployment is part of 9E.
   skip, using the same dependency substitution and scope as 9E. Full
   pytest on the maintainer's Windows machine and the real runner is
   still required.
+
+
+## Patch 9 – actual dev release verification
+
+After 9E.1, the maintainer reported full Windows pytest success.
+[Actions run 49829050466](https://github.com/slimebob1975/JBGLangImprover/actions/runs/49829050466)
+on 2026-12-16 successfully built and deployed dev commit
+82edddc2fb01fa6ad25d468492a9354bbcca475a (version 1.2.2):
+552 passed, 1 skipped (Windows-only startup), 234 subtests passed in
+22.97 s. Both Linux workflow tests passed on runner 2.338.2, Python
+3.13.8. Packaging included 113 tracked files plus build_info.json;
+artifact download digest, the build-to-deploy SHA-256 check and ZIP
+integrity passed. Managed identity login succeeded and Azure deploy
+reported success with no build errors/warnings. GitHub warned about
+azure/login@v2's older runtime; track the v3 upgrade separately while
+preserving identity. The actual DOCX smoke-test outcome was not reported;
+do not infer it from deployment success. No production promotion.
+
+## Patch 10A – safe upload preflight
+
+- Validate missing key/model, model identifier, finite 0–1 temperature
+  (the GUI range), render mode, safe DOCX filename and shallow ZIP
+  directory requirements at the web upload boundary. Move the existing
+  prompt assembly and marker validation before the job and before the
+  API call. No arbitrary file-size limit or full document parse is added;
+  document integrity/rendering checks remain unchanged. Preserve optional
+  edit-level behavior and the same assembled prompt on a successful run.
+- A dedicated async SDK client makes one models.retrieve request with
+  max_retries=0 and a 10-second total deadline. It is closed on success
+  or failure. No inference, prompt, document text or real job data are
+  needed. Metadata access is not a guarantee of inference access or
+  quota; restricted keys lacking model-read permission are rejected
+  explicitly rather than silently bypassing the check.
+- Stable fixed Swedish errors for missing/rejected key, inaccessible
+  model/metadata, quota versus temporary rate limit, connection/timeout,
+  upstream service and other preflight failures. Request validation
+  errors at /upload/ no longer echo submitted input. A rejected request
+  does not create service runtime files, a job or per-job logger, call
+  cleanup or schedule work. Framework-managed multipart temporary
+  spooling may occur before the route. No changes to review-engine error
+  handling, model calls after job start, retention policy or offline replay.
+- The GUI displays only codes with their known HTTP statuses and fixed
+  messages (not upstream response text), restores the previous disabled
+  states solely for a confirmed before-job rejection, and permits retry
+  with the same selections. Uncertain and started jobs stay locked.
+- New regression tests exercise local validation, upstream failures,
+  actual async client-call contract and deadline with SDK mocks, no
+  runtime side effects, unchanged successful upload bytes/settings, GUI
+  message parity and both sync/async network guards. Existing edit-level
+  and data retention tests use a valid DOCX and mock metadata retrieval.
+- Local verification: 340 unittest cases passed with one expected
+  Windows-only skip; the nine changed/relevant edit-level HTTP cases
+  also passed when invoked directly. The offline SDK substitute
+  provides the mocked exception/client interfaces, not an actual
+  OpenAI SDK integration test. The complete pytest suite and real
+  project SDK remain to be verified in the maintainer's venv.
+  Node syntax check and a local simulated-DOM exercise of known/unknown
+  rejection and second submission passed; no Node dependency is added.
+  VERSION remains 1.2.2 until the release patch; no workflow changes.
+
+
+## Patch 10B – safe runtime failure contract
+
+- Patch 10A was tested and pushed by the maintainer; HEAD of the feature
+  branch is 4344324edba7ccc5904ee5a886c3ba761a03cc32. The 10B working
+  baseline was verified against all 115 tracked blob hashes for this commit.
+- JBGReviewFailures defines the application-owned Swedish message/code
+  catalogue and a validated failure object: phase (local/global/job),
+  stage (client/request/response/pipeline/result), 1-based part if known,
+  code and fixed message. Only SDK exception type, HTTP status and
+  insufficient_quota code are consulted. Keep 10A's upload status/code
+  set and 10-second metadata-only request unchanged. Local missing
+  credentials fail before client creation even outside the web upload.
+- Both local call paths and the global analyzer sanitize client/request
+  and response failures; never log raw exception text or custom prompt.
+  Empty/refused/truncated or invalid model replies cannot masquerade as
+  a valid empty JSON list. Preserve regular validation and filtering of
+  individual proposals and existing diagnostic opt-in. A successful
+  HTTP response with invalid model output can still incur token usage.
+- The run summary adds structured local failures and terminal failure
+  code/object; global summary keeps the errors list of fixed messages and
+  adds structured failures. Terminal review errors propagate as a
+  safe ReviewFailed exception, not the upstream exception. Job status
+  retains its existing string error key and adds error_code; failed
+  status/download use HTTP 500, regardless of upstream status. The
+  response is reconstructed from the catalogue even for legacy in-memory
+  errors. A failed local review cannot yield a normal result. Partial
+  successes stay available in explicitly retained diagnostics but are
+  not published until 10C defines an explicit partial outcome. Optional
+  global failures still preserve a successful local result; 10D will
+  ensure the user-visible completeness and reasons are explicit.
+- Safe handling of upload persistence failures (no job created), DOCX
+  save and publication failures, and known failed-job downloads. Remove
+  partial output beside the upload under normal retention. A successful
+  render followed by a failed move changes the run summary to failed.
+  The existing storage and retry policy, job scheduling, Word text
+  anchors, quality guards, ordinary successful render path and Azure
+  workflows are otherwise unchanged. The application-owned contract
+  does not control SDK debug logging configured outside the app.
+- Tests use model mocks and the runtime isolation guards. Cover the
+  full classifier, missing credentials/client construction, partial local
+  results, zero vs malformed/refused/truncated responses, safe global
+  failures, successful local result despite global error, HTTP failure
+  after successful preflight, safe status/summary/logs, stale download,
+  upload and result-persistence failures. Preserve existing replay and
+  document integrity tests. VERSION remains 1.2.2.
+- Local checks: 355 unittest cases passed with one expected
+  Windows-only skip; all 220 existing pytest-style function cases in
+  the six parameterized modules also passed when invoked directly
+  with their test fixtures. The offline OpenAI substitute implements
+  only the mocked client/exception interfaces. The real SDK, native
+  PowerShell execution and the full pytest suite in the maintainer's
+  environment still require verification. No real API call or
+  deployment was performed.
+
+
+## Patch 10C – honest review completion and scheduling
+
+- Baseline is the maintainer-tested and pushed 10B feature-branch commit
+  50fd33e5e946b89a585974d192f6a2e857452731. All 117 tracked blob hashes
+  were verified. VERSION stays 1.2.2 through 10D; 10E owns the bump.
+- ReviewControl serializes admission and permanent-stop publication with
+  a job-local lock. Local rolling futures are limited by the existing
+  configured worker count, with the global phase still optional and
+  concurrent. Admitted calls may finish; further admission and retry
+  backoff stop on rejected/missing credentials, missing/unavailable
+  model or quota exhaustion. The SDK gets max_retries=0. Up to four
+  application retries are allowed for temporary failures with bounded
+  exponential backoff and jitter; respect retry-after-ms/Retry-After,
+  including HTTP-date, and x-should-retry=false. If a valid positive
+  requested delay exceeds 120s, do not retry rather than retry early.
+  Retry attempts are counted independently of logical usage records.
+- ReviewParts tracks required nonempty chunks, including a distinction
+  between failed attempted parts and unattempted skipped parts.
+  Parse/validation treatment and proposal order remain unchanged.
+  Valid empty response lists count as completed. A missing/malformed
+  response does not. Local and global coverage plus first permanent
+  stop are available in the opt-in diagnostic JSON. Results from already
+  admitted requests survive. An entirely failed nonempty local review
+  is terminal even when optional global review returns normally.
+- Terminal review_outcome complete/partial/failed is distinct from
+  legacy succeeded (a delivered file). A partial result is only
+  publishable with the mandatory Word warning in either render mode.
+  If About is unchecked, insert only the minimal warning, using its
+  existing renderer. Keep the LIX-comment option unchanged. A failure to
+  insert the warning is terminal. Minimal GUI warning and partial
+  filename are necessary already in 10C; detailed safe error reasons
+  and coverage display remain for 10D. Counts describe model review
+  coverage rather than accepted/rendered proposals or comments.
+- Publish via a staged file and atomic rename in the results directory;
+  a distinct partial result filename preserves the outcome if in-memory
+  job state disappears. Known failed/running jobs cannot download
+  stale/unpublished files. Existing expiry and retention apply.
+- Added deterministic barrier-based in-flight/stop tests, cross-phase
+  admission, retry exhaustion and server headers, blank parts versus
+  valid zero proposals, all-local-failed despite global success, and
+  warning-write failure. Existing frozen-replay, anchor, quality guard
+  and file-persistence tests are preserved. No anchor, quality guard,
+  model metadata preflight, dependency or Azure workflow change.
+- Offline verification uses a substitute for the mocked SDK interfaces;
+  the real SDK, native PowerShell and full maintainer pytest/GUI run are
+  still required. No real API call or Azure deployment.
+
+
+## Patch 10D – visible review outcomes and regression tests
+
+- Maintainer tested 10C in pytest and GUI and pushed c10f117c3daeb4a5587b66b3d688c76559703bb8.
+  Root files and all directory tree hashes matched the local baseline
+  (118 tracked files). VERSION stays 1.2.2 pending 10E.
+- Build a stable, payload-free review_details projection from RunSummary
+  with independently derived local/global states, validated coverage
+  counters, deduplicated code/phase reasons and catalogue-owned messages.
+  Never expose provider error strings, document text, filename, model,
+  prompt or key in this projection. Preserve existing diagnostic keys,
+  including legacy succeeded and per-part failures. First permanent
+  stop is captured before Word rendering as well as after thread shutdown.
+- GUI renders terminal coverage and reasons using textContent. Counts
+  explicitly describe model parts, not words or applied proposals. Keep
+  distinct complete/partial/failed status styles and partial filename.
+  No download for a failed job or mismatched outcome header. Document
+  report and mandatory minimal partial notice use the same presentation
+  data; distinguish accepted global findings from comments applied.
+- A compact sanitized companion in RESULTS_DIR is staged and renamed
+  before publishing the DOCX. It is not a full diagnostic artifact.
+  Revalidate when serving, reconstruct messages from the catalogue,
+  bound reads to 32 KiB, and never trust raw persisted text. Retain the
+  authoritative complete/partial result filename and known failed-job
+  protection. If companion persistence or parsing fails, report missing
+  detail without changing outcome. Delete companion and pending file
+  on failure or download; existing periodic cleanup covers leftovers.
+  Failed-job status remains in memory only, as before.
+- Tests extend safe errors, coverage, zero proposals/empty text,
+  cross-phase stops, partial DOCX, restart fallback, missing/corrupt
+  metadata, sidecar-write failure and atomic-publication failure,
+  retention, GUI states and download mismatches. Optional dependency-
+  free Node regression test exercises actual polling and download
+  functions with mocked DOM/HTTP. Existing frozen-replay and XML
+  integrity/protection tests are unchanged.
+- No changes to upload metadata preflight, model retry or admission,
+  quality guards, anchor resolution, dependencies, Azure workflows
+  or version. Offline local checks use an OpenAI substitute only for
+  mocked interfaces. Maintainer full pytest, real SDK and GUI checks
+  are still required; no real API call or Azure deployment.
+
+
+### Patch 10D.1 – show review details only when needed
+
+- Maintainer verified 10D in pytest and the GUI. A normal complete download
+  now displays only the existing green success message. Partial or failed
+  reviews and failed downloads open the existing safe review details in a
+  native modal dialog, with a specific title and Stäng/Escape dismissal.
+  If download fails after a complete model review, the modal describes
+  the download error without mislabelling completed model coverage.
+- Upload rejection and unknown polling status keep their existing inline
+  messages. Reset/close the dialog at the start of a new run; do not
+  unlock the processing form or change the download flow.
+- No changes to backend, Word report, diagnostic schema, retention,
+  scheduling, version or quality/anchor guards. Node regression cases
+  include complete success with and without metadata, partial/failure,
+  missing detail and both outcome-header mismatch paths.
+
+
+## Patch 10E – release 1.2.3
+
+Prepared on 2026-12-17 against the push containing 10D and 10D.1
+(`2e6861b84918348bfd11a50e455fed7419d9560e`). Root file and directory
+tree hashes matched the local working baseline across all 121 tracked
+files. This release patch changes only BACKLOG.md, README.md,
+IMPLEMENTATION_NOTES.md and VERSION (1.2.2 -> 1.2.3). No runtime
+code, prompt, quality guard, anchor, test, dependency, local-start,
+Azure workflow or identity changes are introduced in 10E.
+
+### Verification record for 10A–D and 10D.1
+
+| Patch | Commit | Maintainer verification before 10E |
+| --- | --- | --- |
+| 10A | `4344324` | Full tests reported successful after correcting the PowerShell dependency-check quoting issue. Pushed. |
+| 10B | `50fd33e` | Full pytest and normal GUI review reported successful. Pushed. |
+| 10C | `c10f117` | Full pytest and GUI review reported successful. Pushed. |
+| 10D / 10D.1 | `2e6861b` | Both test runs reported successful; practical GUI check including the failure-only modal with simulated details succeeded. Committed and pushed together. |
+
+Counts for the maintainer's patch 10 test runs were not provided in the
+conversation; the reported pass results are not a measured deployed
+service run. Offline pre-release checks of 10D.1 passed 378 unittest
+cases with one Windows-only skip; 220 existing parametrized/direct
+function cases passed on the 10D baseline using the offline SDK
+substitute. The seven independent mocked Node GUI cases passed after
+10D.1. These checks complement but do not replace the maintainer's
+full pytest suite with the real OpenAI SDK or the actual Actions runner.
+
+### Release behavior and remaining limitations
+
+- Preflight is a single metadata-only authorization/model check with a
+  ten-second deadline; success is not a guarantee of inference access,
+  remaining quota or model suitability. A restricted inference key that
+  cannot read model metadata can be rejected. Local replay does not
+  require preflight or inference.
+- Permanent authentication/model-access/quota failures stop new admitted
+  attempts and retries in both review phases. Already admitted attempts
+  can finish. Up to four application retries are allowed for transient
+  errors, with bounded backoff and applicable provider delay hints.
+  The local parallel limit does not include the optional global phase.
+  There is no new total job deadline or cancellation of in-flight calls.
+- Complete/partial/failed refers to the requested model review and
+  delivery, not proof of linguistic quality. Coverage counts reflect
+  model parts, not word fractions or the proportion of accepted or
+  rendered proposals. A valid empty proposal list is not a failure.
+  An entirely failed nonempty required local review or failed publication
+  yields no result. A partial result is always labelled and includes a
+  mandatory Word warning, even when the full About section is off.
+- The GUI displays a failure-only modal and keeps the ordinary green
+  completion line alone on normal success. Rejected preflight and unknown
+  polling status use existing inline messages. Safe detail metadata
+  survives in-memory job loss when the result companion is available;
+  missing/corrupt companion data cannot authorize publication or change
+  the authoritative complete/partial outcome. Known failed-job status
+  remains in memory; losing that status can leave an unknown job rather
+  than a terminal error. Download is not a new retryable workflow:
+  server-side removal after download remains in place.
+- The public projection contains only safe fixed messages, codes, phases
+  and validated counts. This does not claim that all diagnostics contain
+  no document data: full diagnostic retention and text logging are opt-in
+  development features, and normal service logs contain the upload filename.
+  Result and companion use the existing cleanup threshold; diagnostic
+  retention and authentication settings are unchanged beyond 10A–D.
+  Do not enable provider debug logging or use sensitive documents solely
+  to test error paths.
+- Node GUI tests exercise the actual JavaScript functions against mocked
+  DOM/HTTP, not a live browser or Azure. They are optional when Node is
+  installed; the existing full Python pytest gate still applies on both
+  environments. No new deployment-tool dependency was introduced.
+  Footnote motivation-comment display (patch 11) and the existing
+  Azure Login v2 Node runtime warning remain separate work items.
+
+### Offline verification of the 10E candidate
+
+After the documentation/version change, 378 unittest cases passed
+(including both Linux shell workflow tests), with one Windows-native
+skip. All 220 existing parametrized/direct function cases and seven
+simulated Node GUI cases passed again. These checks use the offline
+mocked SDK substitute and are not equivalent to the full maintainer
+pytest suite. The version reader reports 1.2.3. No real API call or
+Azure deployment was performed during preparation.
+
+### Release and deployment status
+
+1.2.3 is now the prepared release version on the feature branch. Final
+maintainer pytest and version/diff checks, commit/push, and merge/dev
+deployment are pending at preparation. The last technically confirmed
+dev deployment in the record is 1.2.2 (82edddc); see the 9E.1 record.
+Follow the current README dev release acceptance checklist. Record the
+actual pushed dev SHA, Actions run URL, full test/skip result, successful
+archive/digest/deployment checks, health/version and practical DOCX/GUI
+smoke-test outcome. Do not claim the 1.2.3 dev release has passed before
+these are verified; retain the feature branch pending acceptance.
+Production promotion is separate.
