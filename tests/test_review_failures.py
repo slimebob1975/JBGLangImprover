@@ -350,8 +350,13 @@ class RuntimeHttpFailureTests(unittest.TestCase):
         self.assertIn("Redan påbörjade anrop fick avslutas", xml)
         self.assertNotIn(SECRET, xml)
         self.assertNotIn(PROMPT, xml)
-        self.assertFalse(companion.exists())
-        self.assertFalse((Path(self.main.RESULTS_DIR) / f"{job_id}.partial.result.docx").exists())
+        self.assertTrue(companion.exists())
+        self.assertTrue((Path(self.main.RESULTS_DIR) / f"{job_id}.partial.result.docx").exists())
+        self.assertEqual(self.client.get(f"/status/{job_id}").json(), status.json())
+        repeated = self.client.get(f"/download/{job_id}")
+        self.assertEqual(repeated.status_code, 200)
+        self.assertEqual(repeated.headers["X-JBG-Review-Outcome"], "partial")
+        self.assertEqual(repeated.content, download.content)
 
     def test_missing_or_corrupt_result_details_do_not_change_authoritative_outcome(self):
         def create(**kwargs):

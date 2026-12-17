@@ -153,9 +153,9 @@ A small `<job_id>.review.json` companion stored in the results directory
 contains only validated counts, fixed phase states, error codes and
 catalogue-owned messages. It is not the opt-in full run summary and
 contains no filename, document text, prompt, key or upstream error.
-It is written before the result is published, removed with the result on
-download or by the existing one-hour cleanup threshold, and removed on
-publication failure. If it is missing, invalid, or cannot be written,
+It is written before the result is published, kept with the result for
+24 hours from publication, and removed on publication failure. A normal
+download never deletes the result or companion. If it is missing, invalid, or cannot be written,
 the result filename still governs complete/partial outcome; the GUI
 states that detailed information is unavailable. A failed job is not
 persisted as a downloadable result; loss of that job's in-memory status
@@ -457,20 +457,47 @@ polling remains unchanged. Partial *review* results still use full HTTP 200
 DOCX transfers and retain their distinct outcome and filename; they are not
 HTTP 206 byte transfers. Rejected requests do not delete any result.
 
-13A retains the current deletion after a successful full response and the
-one-hour fallback cleanup. The agreed 24-hour result-only retention and
-manual retry are planned for 13B/C, not yet implemented. A browser-side
-transfer failure may still leave the result unavailable until 13B.
+### Fixed result retention and repeated downloads (13B)
+
+A complete or partial result is available for repeated full GETs for 24
+hours from publication. The staged DOCX's modification timestamp is set
+immediately before its atomic rename to the final result name. All readers
+use that timestamp, not job creation, the companion's timestamp or last
+access. Status and download refuse expired results even if cleanup has not
+yet removed the files; the download deadline is checked again after ZIP
+validation. Expired or missing results return a fixed unavailable error
+(HTTP 404 on downloads; status also returns 404 for a recognized expired or
+unavailable completed job). A completely unknown status remains 202 for
+cross-worker polling. Status responses now also use `Cache-Control: no-store`.
+
+Repeated downloads read the same immutable bytes; they neither restart
+the review nor renew the deadline. The sanitized companion follows the
+DOCX's lifetime; pending and orphaned artifacts still have the one-hour
+fallback. Clearing in-memory job state does not affect a valid publication.
+Existing DOCX results created before 13B use their existing mtime, rather
+than starting a new 24-hour window at deployment. This assumes the service
+clock and filesystem preserve the timestamp. If the result storage is lost
+during a restart or deployment, the result cannot be recovered; 24 hours
+is a maximum access window, not a backup or availability guarantee.
+Transfers already underway at expiry may complete or be interrupted by
+cleanup. No application-level encryption, delivery acknowledgement or
+persistent browser history is introduced. The GUI still starts one
+automatic download; the manual retry button comes in 13C.
 
 | What | Kept |
 |---|---|
-| The uploaded Word file and its JSON files | deleted as soon as the run is finished, also after an error |
-| The result file and sanitized review-details companion | deleted after download; otherwise eligible for cleanup after 1 hour |
+| The uploaded Word file and its JSON files | deleted as soon as the run is finished, also after an error; 1-hour fallback |
+| Published complete/partial DOCX and sanitized review-details companion | unavailable at 24 hours from publication; deleted by cleanup, including after repeat downloads |
+| Pending result files, orphaned companions and other abandoned result artifacts | eligible for cleanup after 1 hour |
 | Logs (`logs/<job_id>.log`) | 30 days; they contain no document text, only element ids, reasons and text lengths |
 | Unpacked working copies of the Word file | deleted as soon as each step is done |
-| A job's status in memory | 1 hour after the job finished (24 hours for unfinished jobs) |
+| A job's status in memory | existing 1-hour age limit for finished jobs (24 hours for unfinished jobs), measured from job creation; publication does not depend on memory |
 
-The cleanup runs every 10 minutes and at every upload, so nothing depends on new uploads. The file name of the uploaded document is written to the log.
+The cleanup runs every 10 minutes while the service is running and at every
+upload. Physical deletion may lag the access cutoff by the cleanup interval
+or longer if the service is stopped or deletion fails; an expired result is
+not served even when still present. The file name of the uploaded document
+is written to the log.
 
 For troubleshooting, set `JBG_KEEP_DEBUG_DATA=1`: the upload and its JSON files are then kept (until the 1-hour cleanup) and the logs show the text of rejected proposals. Use it in development environments only.
 

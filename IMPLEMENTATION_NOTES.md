@@ -1223,3 +1223,67 @@ HTTP status/media-type/outcome/size mismatch, interrupted body, correct full
 results and object URL release. Run full pytest and Node GUI tests (where
 available) before committing; use a local non-sensitive DOCX for practical
 normal download if possible. No merge to dev until 13D; retain feature branch.
+
+
+## Patch 13B – Fixed 24-hour retention of published results
+
+Preparation is based on the pushed 13A commit
+`0d317972fbba94aaf89db7ebbccba59d2bb74f26` on
+`feature/repeat-downloads`. It is one commit ahead of the previously verified
+dev tree; all nine changed blob hashes match the locally tested 13A patch.
+The maintainer reported full pytest and practical GUI success before pushing.
+
+- Publication still stages the renderer's DOCX in RESULTS_DIR, writes only
+  the sanitized companion, and atomically renames the DOCX to its distinct
+  complete/partial name. Set the staged DOCX mtime to the service clock
+  immediately before final rename, even when shutil.move preserves an older
+  renderer timestamp. Timestamp/rename failure is a publication failure and
+  triggers existing failure cleanup. Failure to save the optional companion
+  does not hide a valid result.
+- The authoritative deadline is DOCX mtime + 86400 seconds, inclusive
+  at expiry. No download/access/status operation writes or touches mtime.
+  No new manifest, document content, API key, browser storage, user history,
+  application-level encryption or model call. No workflow/dependency/renderer
+  change. VERSION remains 1.2.4.
+- Keep the 13A exact full HTTP 200 response, outcome and size headers,
+  canonical UUID4, Range rejection, package verification and safe errors.
+  Remove FileResponse's deletion callback entirely. Repeat and parallel
+  requests read the same published file and leave it (and its companion)
+  untouched. Status/download use the filesystem even after job memory is
+  pruned or lost. Check expiry before ZIP validation and again afterward;
+  reject a changed publication's identity, length or timestamp.
+- Known failed/pending jobs keep their existing safe responses; status now
+  also checks an explicit failed outcome. An expired or missing completed
+  result uses the safe unavailable delivery error rather than a new model
+  failure. Unknown status stays 202, e.g. for an unfinished job on another
+  instance. No-store applies to status as well as download. After expiry
+  no companion details are served, even if removal has not happened yet.
+- Separate result cleanup from the one-hour upload/diagnostic and 30-day log
+  cleanups. Only recognized published complete/partial paths and their
+  sanitized companion use the 24-hour result deadline. Pending, orphaned
+  companion and unrecognized files still use the one-hour fallback. The
+  companion follows the result's expiration, independent of its own mtime.
+  Conflicting complete/partial publications are never downloadable; if
+  either expires, remove the newer first so failed cleanup cannot accidentally
+  make a still-unexpired ambiguous sibling deliverable. A removed result does
+  not become deliverable through metadata. Cleanup logs use fixed messages.
+- The existing one-hour finished-job / 24-hour unfinished-job memory pruning
+  measured from creation, original/diagnostic immediate deletion (debug
+  opt-in), 10-minute cleanup timer and cleanup at upload remain. Expired files
+  are unavailable even after a deletion error; physical cleanup retries on
+  later runs. Files already published before 13B use existing mtime, rather
+  than receiving a renewed lifetime. A result can disappear earlier if
+  storage is lost; no new Azure persistence guarantee. An already-admitted
+  transfer can cross the expiry boundary or be interrupted by cleanup.
+- The current GUI still initiates the original automatic download; manual
+  re-download/retry on the current page is intentionally deferred to 13C.
+
+Regression coverage uses synthetic DOCX files and isolated mocked model
+clients. Check repeated complete and partial bytes, expiry at the exact
+boundary and after ZIP validation, memory loss/pruning, unchanged mtime,
+companion expiry tied to publication, expired files with failed deletion,
+concurrent downloads, conflict cleanup, one-hour abandoned artifacts,
+publication timestamp/rename failures and existing runtime isolation.
+For local acceptance, run full pytest; then review a non-sensitive test DOCX
+in the GUI and verify a second GET of the same job returns the same bytes,
+with no new model call or timestamp change. No merge to dev until 13D.

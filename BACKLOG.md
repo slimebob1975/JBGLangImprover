@@ -278,17 +278,27 @@ Sister-service references: [model/key preflight (16 Dec)](https://github.com/sli
   outcome and decoded size before starting the download. Fixed safe errors,
   no-store, delayed object-URL release. Preserve the existing one-shot result
   deletion and one-hour cleanup in 13A. No renderer or model changes.
-- [ ] **13A – Local gate.** Run full pytest and dependency-free GUI tests;
-  verify normal complete and partial downloads in the local GUI if possible.
-  The existing failure-only modal and one-shot retention remain. Commit/push
-  on the feature branch; do not merge to dev separately.
-- [ ] **13B – Result retention and repeat endpoint.** Stop deletion after
+- [x] **13A – Local gate.** Maintainer reported full pytest passing and
+  successful practical GUI testing; pushed at `0d31797` on
+  `feature/repeat-downloads`. Exact Windows counts and separate manual
+  partial-result test were not reported. The failure-only modal and one-shot
+  retention remain in 13A. Not merged to dev.
+- [x] **13B – Result retention and repeat endpoint (prepared).** Stop deletion after
   successful delivery, retain only the result and sanitized companion for
   24 hours from publication (not last access), separate abandoned/pending
   files from completed results, reject expired results even before cleanup.
   Preserve atomic publication and failure cleanup; verify multiple downloads,
   cross-worker/restart behavior, no stale/failed result, no API calls and no
   access-based lifetime extension. Keep all other retention rules unchanged.
+  Stamp the staged DOCX immediately before atomic publication; the unchanged
+  mtime determines expiry even without in-memory job state. Enforce expiry
+  on status and download, and keep pending/orphan artifacts on one-hour
+  fallback. Companions follow the authoritative DOCX's deadline.
+- [ ] **13B – Local gate.** Full pytest and a practical local download
+  followed by a second GET for the same job; check identical bytes, unchanged
+  timestamp and no new review. Verify cleanup and expiry through isolated
+  clock/file-age tests, not by modifying live data. Commit/push on the same
+  branch; the manual GUI retry button is still scheduled for 13C.
 - [ ] **13C – Manual download/retry GUI.** Replace Starta after a completed
   review with Ladda ner igen or Försök ladda ner igen; reuse the current job
   ID/outcome/filename in page memory only. Prevent concurrent attempts,

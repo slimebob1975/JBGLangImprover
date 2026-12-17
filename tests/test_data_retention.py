@@ -5,6 +5,7 @@ import os
 import tempfile
 import time
 import unittest
+import uuid
 from pathlib import Path
 from types import SimpleNamespace
 from unittest import mock
@@ -110,20 +111,66 @@ class AppRetentionTests(unittest.TestCase):
         self.assertTrue(os.path.exists(upload))
         self.assertTrue(os.path.exists(os.path.splitext(upload)[0] + "_structure.json"))
 
-    def test_result_is_deleted_after_download(self):
+    def test_result_and_companion_are_kept_after_download_and_job_pruning(self):
         job_id, _, result = self.run_job()
         response = self.client.get(f"/download/{job_id}")
         self.assertEqual(response.status_code, 200)
         self.assertTrue(response.content.startswith(b"PK"))
-        self.assertFalse(os.path.exists(result))
-        self.assertFalse(any(Path(p).exists() for p in self.main.detail_paths(job_id)))
+        companion, pending = map(Path, self.main.detail_paths(job_id))
+        self.assertTrue(companion.is_file())
+        self.assertFalse(pending.exists())
+        self.assertTrue(os.path.exists(result))
+        details = self.client.get(f"/status/{job_id}").json()
+        timestamp = Path(result).stat().st_mtime_ns
+        # The one-hour in-memory policy stays the same. A different worker
+        # (or restarted process) can resolve exactly the same publication.
+        self.main.prune_jobs(now=time.time() + 2 * 3600)
+        self.assertNotIn(job_id, self.main.jobs_lang)
+        self.assertEqual(self.client.get(f"/status/{job_id}").json(), details)
+        second = self.client.get(f"/download/{job_id}")
+        self.assertEqual(second.status_code, 200)
+        self.assertEqual(second.content, response.content)
+        self.assertEqual(Path(result).stat().st_mtime_ns, timestamp)
+        self.assertTrue(companion.exists())
+
+    def test_publication_stamps_pending_file_even_when_move_preserves_old_mtime(self):
+        main = self.main
+        move = main.shutil.move
+        old = time.time() - 3 * 24 * 3600
+        started = time.time()
+
+        def move_old_mtime(src, dst):
+            result = move(src, dst)
+            os.utime(dst, (old, old))
+            return result
+
+        with mock.patch.object(main.shutil, "move", side_effect=move_old_mtime):
+            job_id, _, result = self.run_job()
+        self.assertGreaterEqual(Path(result).stat().st_mtime, started - 1)
+        self.assertEqual(self.client.get(f"/download/{job_id}").status_code, 200)
+
+    def test_publication_timestamp_failure_leaves_no_downloadable_artifact(self):
+        # The expiry timestamp is required for publication, not best effort.
+        with mock.patch.object(self.main.os, "utime", side_effect=OSError("internal detail")):
+            job_id, _, _ = self.run_job()
+        self.assertEqual(self.client.get(f"/status/{job_id}").json()["error_code"], "result_write_failed")
+        self.assertEqual(self.client.get(f"/download/{job_id}").status_code, 500)
+        self.assertEqual(list(Path(self.main.RESULTS_DIR).iterdir()), [])
+        self.assertEqual(list(Path(self.main.UPLOAD_DIR).iterdir()), [])
 
     def test_cleanup_removes_old_files_and_prunes_jobs(self):
         main = self.main
         now = time.time()
         old = now - 2 * 3600
         very_old = now - 31 * 24 * 3600
+        expired_job, retained_job = str(uuid.uuid4()), str(uuid.uuid4())
+        expired_result = Path(main.result_paths(expired_job)[0])
+        retained_result = Path(main.result_paths(retained_job)[1])
+        expired_companion = Path(main.detail_paths(expired_job)[0])
+        retained_companion = Path(main.detail_paths(retained_job)[0])
         expired = [
+            (expired_result, now - 25 * 3600),
+            (expired_companion, now),
             (Path(main.UPLOAD_DIR) / "old_upload.docx", old),
             (Path(main.RESULTS_DIR) / "old.result.docx", old),
             (Path(main.RESULTS_DIR) / "old.review.json", old),
@@ -131,6 +178,8 @@ class AppRetentionTests(unittest.TestCase):
             (Path(main.LOG_DIR) / "old.log", very_old),
         ]
         retained = [
+            (retained_result, old),
+            (retained_companion, now - 25 * 3600),
             (Path(main.UPLOAD_DIR) / "new_upload.docx", now),
             (Path(main.RESULTS_DIR) / "new.result.docx", now),
             (Path(main.LOG_DIR) / "recent.log", old),
