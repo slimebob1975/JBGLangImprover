@@ -714,3 +714,32 @@ archive/digest/deployment checks, health/version and practical DOCX/GUI
 smoke-test outcome. Do not claim the 1.2.3 dev release has passed before
 these are verified; retain the feature branch pending acceptance.
 Production promotion is separate.
+
+## Patch 10E.1 – explicitly declare HTTPX for the regression suite
+
+The maintainer's full pytest run passed in the existing Windows
+environment; release 1.2.3 was then merged into dev at
+`72b711d897a72622047497e5d03da3f956cf73ab`.
+[Actions run 50022727592](https://github.com/slimebob1975/JBGLangImprover/actions/runs/50022727592)
+installed dependencies successfully in a new Python 3.13.8 venv,
+including OpenAI 3.72.0 and HTTPX2 2.18.1 but not HTTPX.
+The previous successful 1.2.2 run also resolved HTTPX2. Patch 10's
+tests directly import HTTPX to construct request/response objects;
+the missing distribution caused three collection errors
+(test_openai_preflight, test_review_failures and test_review_scheduling).
+The full regression gate failed before archive creation; deploy was
+skipped. No new Azure release was published by the failed run.
+
+Declare `httpx>=0.28,<1` in requirements.txt, independently of the
+OpenAI SDK's HTTP transport dependency. This keeps the test fixtures
+and their real exception checks intact; it does not switch the SDK's
+transport, skip checks, modify the workflows or change VERSION.
+Do not infer compatibility from successful dependency resolution
+alone. A fresh Windows venv (install from the complete requirements,
+pip check, full pytest with skip reasons, and record resolved versions)
+and the actual Linux runner must both pass before accepting the dev
+release. This targeted correction is not a full dependency lock:
+SDK upgrades and transitive resolution can still change, and should
+be separately tested before a new release. No production deployment
+or authentication change is part of 10E.1. Continue patch 11 only from
+the corrected dev base.

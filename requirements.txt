@@ -4,6 +4,8 @@ bayoo-docx
 PyMuPDF
 pypdf
 openai
+# Direct dependency of the model failure and retry regression tests.
+httpx>=0.28,<1
 jinja2
 starlette
 python-multipart

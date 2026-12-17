@@ -151,13 +151,23 @@ the local/global document-integrity checks.
 - [x] **10E – Release documentation and VERSION 1.2.3 (prepared).**
   Update the version, release notes, verification record and dev acceptance
   checklist. No application, test, dependency, startup or workflow changes.
-- [ ] **10E – Local release gate.** Maintainer full pytest, skip review,
-  optional Node GUI test, version/diff check, commit and push.
-- [ ] **10E – Technical dev release acceptance.** Merge the tested feature
-  branch into updated dev and verify the actual Actions run: full Linux
-  pytest, commit-based ZIP and artifact/digest checks, managed-identity
-  authentication and deployment to the intended dev slot. Record actual
-  run link, test/skip results and deployed SHA.
+- [x] **10E – Local release gate.** Maintainer reported full pytest passing
+  and committed/pushed the release, then merged to dev at `72b711d`.
+- [x] **10E.1 – Declare the direct HTTPX test dependency (prepared).**
+  [Dev run 50022727592](https://github.com/slimebob1975/JBGLangImprover/actions/runs/50022727592)
+  installed OpenAI 3.72.0 and its HTTPX2 dependency, but not HTTPX;
+  three new test modules failed collection. CI correctly blocked packaging
+  and deployment. Declare HTTPX explicitly; keep the full test gate,
+  workflow/authentication and VERSION unchanged.
+- [ ] **10E.1 – Clean-environment gate.** Install requirements in a fresh
+  venv, run pip check and the full pytest suite, review skips and record
+  resolved dependency versions. Commit/push the correction to dev only
+  once these checks pass.
+- [ ] **10E – Technical dev release acceptance.** Verify the corrective
+  dev push's actual Actions run: full Linux pytest, commit-based ZIP and
+  artifact/digest checks, managed-identity authentication and deployment
+  to the intended dev slot. Record actual run link, test/skip results
+  and deployed SHA. The failed run did not deploy 1.2.3.
 - [ ] **10E – Practical dev smoke test.** Check health, version/build
   metadata, a non-sensitive DOCX review/download (local and global,
   tracked changes with existing anchors), the optional Word report and
