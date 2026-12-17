@@ -239,13 +239,19 @@ class RuntimeHttpFailureTests(unittest.TestCase):
                 job_id = self.upload(mock.Mock(side_effect=error), debug="1")
                 status = self.client.get(f"/status/{job_id}")
                 self.assertEqual(status.status_code, 500)
-                self.assertEqual(status.json(), dict(done=True, outcome="failed", status=FAILURES[code][1],
-                                                     error=FAILURES[code][1], error_code=code))
+                public = status.json()
+                details = public.pop("review_details")
+                self.assertEqual(public, dict(done=True, outcome="failed", status=FAILURES[code][1],
+                                              error=FAILURES[code][1], error_code=code))
+                self.assertEqual(details["local"]["state"], "failed")
+                self.assertEqual(details["local"]["coverage"]["completed"], 0)
+                self.assertIn(code, [row["code"] for row in details["reasons"]])
                 self.assertEqual(self.client.get(f"/download/{job_id}").status_code, 500)
                 self.assertFalse((Path(self.main.RESULTS_DIR) / f"{job_id}.result.docx").exists())
                 summary = self.summary(job_id)
                 self.assertFalse(summary["succeeded"])
                 self.assertEqual(summary["error_code"], code)
+                self.assertEqual(summary["review_details"], details)
                 self.assertEqual(summary["local_failures"][0]["code"], code)
                 self.assert_safe(job_id, status.json(), summary)
 
@@ -254,7 +260,13 @@ class RuntimeHttpFailureTests(unittest.TestCase):
         self.assertEqual(self.client.get(f"/status/{failed_job}").json()["error_code"], "model_response_invalid")
         self.assertEqual(list(Path(self.main.UPLOAD_DIR).iterdir()), [])
         job_id = self.upload(lambda **kwargs: response())
-        self.assertEqual(self.client.get(f"/status/{job_id}").status_code, 200)
+        status = self.client.get(f"/status/{job_id}")
+        self.assertEqual(status.status_code, 200)
+        details = status.json()["review_details"]
+        self.assertEqual(details["local"]["state"], "complete")
+        self.assertEqual(details["local"]["coverage"]["completed"], 1)
+        self.assertEqual(details["global"]["state"], "not_requested")
+        self.assertEqual(details["reasons"], [])
         result = self.client.get(f"/download/{job_id}")
         self.assertEqual(result.status_code, 200)
         self.assertTrue(result.content.startswith(b"PK"))
@@ -274,6 +286,11 @@ class RuntimeHttpFailureTests(unittest.TestCase):
         self.assertEqual(status.json()["outcome"], "partial")
         self.assertEqual(summary["review_outcome"], "partial")
         self.assertEqual(summary["global_findings"]["failures"][0]["code"], "openai_unavailable")
+        details = status.json()["review_details"]
+        self.assertEqual(details, summary["review_details"])
+        self.assertEqual(details["local"]["state"], "complete")
+        self.assertEqual(details["global"]["state"], "failed")
+        self.assertEqual(details["reasons"][0]["code"], "openai_unavailable")
         self.assert_safe(job_id, status.json(), summary)
         download = self.client.get(f"/download/{job_id}")
         self.assertTrue(download.content.startswith(b"PK"))
@@ -313,14 +330,95 @@ class RuntimeHttpFailureTests(unittest.TestCase):
         self.assertEqual(summary["local_review"]["completed"], 1)
         self.assertFalse((Path(self.main.RESULTS_DIR) / f"{job_id}.result.docx").exists())
         # State loss/restart must not turn a partial result into complete.
+        details = status.json()["review_details"]
+        self.assertEqual(details, summary["review_details"])
+        self.assertEqual(details["local"]["state"], "partial")
+        self.assertEqual(details["stopped_by"]["code"], "openai_key_rejected")
+        self.assertEqual(details["local"]["coverage"]["completed"], 1)
+        companion = Path(self.main.RESULTS_DIR) / f"{job_id}.review.json"
+        self.assertEqual(json.loads(companion.read_text(encoding="utf-8")), details)
+        self.assert_safe(job_id, details)
         self.main.jobs_lang.pop(job_id)
-        self.assertEqual(self.client.get(f"/status/{job_id}").json()["outcome"], "partial")
+        self.assertEqual(self.client.get(f"/status/{job_id}").json(), status.json())
         download = self.client.get(f"/download/{job_id}")
         self.assertEqual(download.headers["X-JBG-Review-Outcome"], "partial")
         with ZipFile(io.BytesIO(download.content)) as archive:
             xml = archive.read("word/document.xml").decode()
         self.assertIn("DELVIS GRANSKAT", xml)
+        self.assertIn("1 av 2 delar granskade", xml)
+        self.assertIn(FAILURES["openai_key_rejected"][1], xml)
+        self.assertIn("Redan påbörjade anrop fick avslutas", xml)
+        self.assertNotIn(SECRET, xml)
+        self.assertNotIn(PROMPT, xml)
+        self.assertFalse(companion.exists())
         self.assertFalse((Path(self.main.RESULTS_DIR) / f"{job_id}.partial.result.docx").exists())
+
+    def test_missing_or_corrupt_result_details_do_not_change_authoritative_outcome(self):
+        def create(**kwargs):
+            if "dokumentnivå" in kwargs["messages"][0]["content"]:
+                raise api_error(400)
+            return response()
+
+        job_id = self.upload(create, global_review=True)
+        self.main.jobs_lang.pop(job_id)
+        companion = Path(self.main.RESULTS_DIR) / f"{job_id}.review.json"
+        for data in (b"not-json", b"x" * 32769, b'{"outcome":"complete"}'):
+            companion.write_bytes(data)
+            status = self.client.get(f"/status/{job_id}")
+            self.assertEqual(status.json()["outcome"], "partial")
+            self.assertIsNone(status.json()["review_details"])
+        companion.unlink()
+        self.assertIsNone(self.client.get(f"/status/{job_id}").json()["review_details"])
+        self.assertEqual(self.client.get(f"/download/{job_id}").headers["X-JBG-Review-Outcome"], "partial")
+
+    def test_no_reviewable_text_is_not_a_failed_or_attempted_review(self):
+        buffer = io.BytesIO()
+        Document().save(buffer)
+        self.docx = buffer.getvalue()
+        create = mock.Mock(side_effect=AssertionError("Empty document must not invoke inference"))
+        job_id = self.upload(create, global_review=True)
+        create.assert_not_called()
+        status = self.client.get(f"/status/{job_id}").json()
+        self.assertEqual(status["outcome"], "complete")
+        self.assertEqual(status["review_details"]["local"]["state"], "no_text")
+        self.assertEqual(status["review_details"]["global"]["state"], "no_text")
+
+    def test_document_rename_failure_removes_published_details(self):
+        original_replace = self.main.os.replace
+
+        def replace(src, dst):
+            if str(dst).endswith(".result.docx"):
+                raise OSError(SECRET)
+            return original_replace(src, dst)
+
+        with mock.patch.object(self.main.os, "replace", side_effect=replace):
+            job_id = self.upload(lambda **kwargs: response(), debug="1")
+        status = self.client.get(f"/status/{job_id}")
+        self.assertEqual(status.status_code, 500)
+        self.assertEqual(status.json()["error_code"], "result_write_failed")
+        self.assertEqual(status.json()["review_details"]["local"]["state"], "complete")
+        self.assertEqual(status.json()["review_details"], self.summary(job_id)["review_details"])
+        self.assertEqual(list(Path(self.main.RESULTS_DIR).iterdir()), [])
+        self.assert_safe(job_id, status.json())
+
+    def test_details_write_failure_does_not_remove_a_valid_result(self):
+        original_replace = self.main.os.replace
+
+        def replace(src, dst):
+            if str(dst).endswith(".review.json"):
+                raise OSError(SECRET)
+            return original_replace(src, dst)
+
+        with mock.patch.object(self.main.os, "replace", side_effect=replace):
+            job_id = self.upload(lambda **kwargs: response())
+        status = self.client.get(f"/status/{job_id}")
+        self.assertEqual(status.json()["outcome"], "complete")
+        self.assertEqual(status.json()["review_details"]["local"]["state"], "complete")
+        self.assert_safe(job_id, status.json())
+        self.assertEqual(len(list(Path(self.main.RESULTS_DIR).iterdir())), 1)
+        self.main.jobs_lang.pop(job_id)
+        self.assertIsNone(self.client.get(f"/status/{job_id}").json()["review_details"])
+        self.assertEqual(self.client.get(f"/download/{job_id}").status_code, 200)
 
     def test_partial_notice_write_failure_blocks_publication(self):
         from app.src.JBGAboutSectionRenderer import AboutSectionRenderer

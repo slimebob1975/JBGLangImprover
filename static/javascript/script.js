@@ -273,6 +273,7 @@ async function pollForResult(jobId, originalFilename) {
             const data = await res.json();
             if (data.error) {
                 updateStatus(data.status || "Ett fel uppstod vid språkgranskningen.", "status-error");
+                showReviewDetails(data.review_details, "failed", {message: data.status});
                 return;
             }
             if (!res.ok || typeof data.done !== "boolean") {
@@ -284,7 +285,7 @@ async function pollForResult(jobId, originalFilename) {
             consecutiveFailures = 0;
             if (data.done) {
                 updateStatus(data.outcome === "partial" ? "Hämtar delvis granskat dokument…" : "Hämtar resultatfilen…", "status-info");
-                await downloadResult(jobId, originalFilename, data.outcome);
+                await downloadResult(jobId, originalFilename, data.outcome, data.review_details);
                 return;
             }
             updateStatus(data.status || "Dokumentet granskas och bearbetas.", "status-info");
@@ -299,7 +300,7 @@ async function pollForResult(jobId, originalFilename) {
     }
 }
 
-async function downloadResult(jobId, originalFilename, outcome) {
+async function downloadResult(jobId, originalFilename, outcome, details) {
     try {
         const response = await fetch(`/download/${jobId}`);
         if (!response.ok || !response.headers.get("content-type")?.includes("application/vnd.openxmlformats-officedocument.wordprocessingml.document")) {
@@ -321,13 +322,74 @@ async function downloadResult(jobId, originalFilename, outcome) {
 
         if (partial) {
             updateStatus("Delvis granskat dokument laddades ner. Alla delar kunde inte granskas.", "status-warning");
+            showReviewDetails(details, outcome);
         } else {
             updateStatus("✅ Färdig! Filen laddades ner.", "status-success");
         }
     } catch (err) {
         console.error("Download failed:", err);
         updateStatus("❌ Kunde inte hämta resultatfil.", "status-error");
+        showReviewDetails(details, outcome, {downloadFailed: true});
     }
+}
+
+// Use textContent, never insert the server response as HTML.
+function showReviewDetails(details, outcome, {downloadFailed = false, message = ""} = {}) {
+    // Successful full reviews need only the ordinary green status line.
+    if (outcome === "complete" && !downloadFailed) return;
+
+    const panel = document.getElementById("reviewDetails");
+    const list = document.getElementById("reviewDetailsLines");
+    const title = document.getElementById("reviewDetailsTitle");
+    const intro = document.getElementById("reviewDetailsMessage");
+    panel.dataset.kind = downloadFailed || outcome === "failed" ? "error" : "warning";
+    if (downloadFailed) {
+        title.textContent = "Resultatfilen kunde inte hämtas";
+        intro.textContent = "Granskningens omfattning visas nedan, men ingen resultatfil kunde laddas ner.";
+    } else if (outcome === "failed") {
+        title.textContent = "Granskningen misslyckades";
+        intro.textContent = typeof message === "string" && message ? message : "Ingen resultatfil kunde levereras.";
+    } else {
+        title.textContent = "Delvis genomförd granskning";
+        intro.textContent = "Delresultatet har laddats ner. Alla delar kunde inte granskas.";
+    }
+    list.replaceChildren();
+    function line(text) {
+        const item = document.createElement("li");
+        item.textContent = text;
+        list.append(item);
+    }
+    const names = {local: "Lokal granskning", global: "Global granskning", job: "Bearbetning"};
+    const states = {
+        complete: "Fullständigt genomförd", partial: "Delvis genomförd",
+        failed: "Misslyckad", skipped: "Hoppades över", no_text: "Ingen granskningsbar text",
+        unknown: "Täckningsuppgifter saknas", not_requested: "Inte vald"
+    };
+    if (!details || details.outcome !== outcome) {
+        line(outcome === "failed" ? "Detaljerad granskningsinformation saknas."
+            : "Detaljerad granskningsinformation saknas. Kontrollera resultatfilen om en sådan levererades.");
+    } else {
+        for (const phase of ["local", "global"]) {
+            const row = details[phase];
+            let message = (Object.hasOwn(states, row?.state) ? states[row.state] : states.unknown) + ".";
+            const counts = row?.coverage;
+            if (counts && ["completed", "planned", "failed", "skipped", "pending"].every(
+                key => Number.isSafeInteger(counts[key]) && counts[key] >= 0) && counts.planned > 0) {
+                message += ` ${counts.completed} av ${counts.planned} delar granskade. ${counts.failed} misslyckades, ${counts.skipped} hoppades över.`;
+                if (counts.pending) message += ` ${counts.pending} delar saknar slutstatus.`;
+            }
+            line(`${names[phase]}: ${message}`);
+        }
+        if (Array.isArray(details.reasons)) {
+            for (const reason of details.reasons) {
+                if (Object.hasOwn(names, reason?.phase) && typeof reason.message === "string") {
+                    line(`Felorsak – ${names[reason.phase]}: ${reason.message}`);
+                }
+            }
+        }
+        if (details.stopped_by) line("Nya anrop stoppades efter ett permanent API-fel. Redan påbörjade anrop fick avslutas.");
+    }
+    if (!panel.open) panel.showModal();
 }
 
 let processingTimer = null;
@@ -339,6 +401,9 @@ function startProcessing() {
     const started = performance.now();
     const elapsed = document.getElementById("processingElapsed");
     document.getElementById("status").textContent = "";
+    const reviewDialog = document.getElementById("reviewDetails");
+    if (reviewDialog.open) reviewDialog.close();
+    document.getElementById("reviewDetailsLines").replaceChildren();
     document.getElementById("processingDetail").textContent = "Dokumentet skickas och API-nyckeln och modellen kontrolleras…";
     document.getElementById("processingLevel").textContent =
         `Bearbetningsnivå: ${document.getElementById("editLevelDisplay").textContent}`;

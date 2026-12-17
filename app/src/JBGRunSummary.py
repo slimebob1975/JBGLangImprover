@@ -12,6 +12,11 @@ from dataclasses import dataclass, field, asdict
 from datetime import datetime, timezone
 from typing import Any, Optional, TYPE_CHECKING
 
+try:
+    from app.src.JBGReviewOutcome import build_review_details
+except ModuleNotFoundError:
+    from JBGReviewOutcome import build_review_details
+
 if TYPE_CHECKING:
     from app.src.JBGReviewFailures import ReviewFailure
 
@@ -87,7 +92,9 @@ class RunSummary:
         self.failure = failure.to_dict() if failure else None
 
     def to_dict(self) -> dict:
-        return asdict(self)
+        summary = asdict(self)
+        summary["review_details"] = build_review_details(summary)
+        return summary
 
     def save(self, path: str) -> str:
         with open(path, "w", encoding="utf-8") as f:

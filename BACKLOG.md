@@ -108,7 +108,7 @@ and document-integrity checks unchanged.
   remain in the explicitly retained diagnostics. Optional global failures
   still allow a valid local result. Result-write or publication failures
   are failed jobs. Maintainer pytest and GUI verification passed.
-- [ ] **10C – Honest review completion and scheduling.** Adapt permanent-error handling to the parallel local chunks and optional global review.
+- [x] **10C – Honest review completion and scheduling** (`c10f117`, maintainer tested in pytest and GUI, pushed). Adapt permanent-error handling to the parallel local chunks and optional global review.
   Stop scheduling unnecessary work after authentication, model-access or quota failures and
   avoid repeatedly retrying permanent failures; explicitly handle already in-flight requests.
   Preserve appropriate bounded retries for transient errors rather than copying the sister
@@ -123,7 +123,7 @@ and document-integrity checks unchanged.
   results are published only with an explicit partial outcome and mandatory
   Word notice; all-failed nonempty local reviews and publication failures
   yield no download. Detailed user-facing reasons and coverage remain for
-  10D. Maintainer pytest and GUI verification pending.
+  10D. Maintainer pytest and GUI verification passed.
 - [ ] **10D – Visible review outcomes and regression tests.** Show the safe reason and review completeness in the GUI, `_run_summary.json` and "Om
   klarspråkningen" when included. Preserve successful partial results only when their
   limitations are made explicit; a result-write failure is a failed job. Test
@@ -131,6 +131,17 @@ and document-integrity checks unchanged.
   scheduling, partial results, all-failed versus genuine zero-proposal runs, failed
   downloads/status and absence of sensitive content using mocked clients. Reuse frozen
   proposals where relevant.
+  Implemented in 10D: a shared sanitized review_details projection in the
+  terminal status response, diagnostic summary and Word notice/report.
+  Local/global coverage and deduplicated safe failure reasons are shown
+  independently of proposal counts. An expiring result companion preserves
+  the sanitized details across in-memory job loss; missing or corrupt
+  metadata cannot change complete/partial outcome or enable downloads.
+  Existing retention and rendering guards are preserved. Maintainer pytest
+  and GUI verification passed for 10D. Follow-up 10D.1 replaces the
+  always-visible details panel with a modal only for incomplete/failed
+  reviews or failed downloads; normal success remains compact.
+  Maintainer verification of the follow-up pending.
 
 - [ ] **10E – Release documentation and version bump.** Complete regression and dev verification; record remaining limitations before promotion.
 

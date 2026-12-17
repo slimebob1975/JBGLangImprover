@@ -16,6 +16,7 @@ from zipfile import ZipFile, BadZipFile
 from urllib.parse import unquote_plus
 import shutil
 import logging
+import json
 from datetime import datetime
 import time
 from app.src.JBGLanguageImprover import JBGLanguageImprover
@@ -23,6 +24,7 @@ from app.src.JBGDataRetention import delete_files, keep_debug_data, run_file_pat
 from app.src.JBGBuildInfo import get_build_info
 from app.src.JBGOpenAIPreflight import FAILURES, check_openai_model, validate_model_settings
 from app.src.JBGReviewFailures import (FAILURES as REVIEW_FAILURES, ReviewFailure, ReviewFailed, as_review_failure)
+from app.src.JBGReviewOutcome import sanitize_review_details
 from app.src.JBGEditLevel import MIN_LEVEL, MAX_LEVEL, edit_level_config, get_edit_profile
 import uuid
 
@@ -369,6 +371,7 @@ async def upload_file(
             if job is not None:
                 job["status"] = message
 
+        improver = None
         try:
             improver = JBGLanguageImprover(
                 input_path=input_path,
@@ -395,7 +398,12 @@ async def upload_file(
                 # Stage in the results directory, then rename atomically. A
                 # crash during a cross-filesystem move cannot publish a file.
                 published_path = partial_path if outcome == "partial" else output_path
+                details = summary_review_details(improver, outcome)
                 shutil.move(result, pending_path)
+                # The companion contains only sanitized counts and stable
+                # codes. Write it before publication so a reader on another
+                # instance sees it when the authoritative result appears.
+                save_review_details(job_id, details, logger)
                 os.replace(pending_path, published_path)
             except Exception:
                 failure = ReviewFailure("result_write_failed", "job", "result")
@@ -405,16 +413,16 @@ async def upload_file(
             job = jobs_lang.get(job_id)
             if job is not None:
                 job.update(done=True, outcome=outcome, status=completed_message(outcome),
-                           error=None, error_code=None)
+                           error=None, error_code=None, review_details=details)
 
         except Exception as exc:
             failure = as_review_failure(exc, "job", "pipeline")
             failure.log(logger)
             # Never serve a partial/stale result for a known failed job.
-            delete_files([output_path, partial_path, pending_path], logger)
+            delete_files([output_path, partial_path, pending_path, *detail_paths(job_id)], logger)
             job = jobs_lang.setdefault(job_id, {"created_at": time.time()})
             job.update(done=True, outcome="failed", error=failure.message, error_code=failure.code,
-                       status=failure.message)
+                       status=failure.message, review_details=summary_review_details(improver, "failed"))
         finally:
             # Uppladdningen och diagnostikfilerna (strukturfilen innehåller hela
             # dokumentets text) tas bort direkt, om de inte ska sparas för felsökning.
@@ -435,14 +443,15 @@ async def upload_file(
     "original_filename": file.filename
 })
 
-def failed_status(code):
+def failed_status(code, details=None):
     # Reconstruct the public response from the application-owned catalogue
     # rather than returning arbitrary strings from the in-memory job.
     if not isinstance(code, str) or code not in REVIEW_FAILURES:
         code = "review_failed"
     message = REVIEW_FAILURES[code][1]
     return JSONResponse(
-        {"done": True, "outcome": "failed", "status": message, "error": message, "error_code": code},
+        {"done": True, "outcome": "failed", "status": message, "error": message, "error_code": code,
+         "review_details": sanitize_review_details(details, "failed")},
         status_code=500,
     )
 
@@ -453,6 +462,56 @@ def result_paths(job_id):
         os.path.join(RESULTS_DIR, f"{job_id}.partial.result.docx"),
         os.path.join(RESULTS_DIR, f"{job_id}.pending"),
     )
+
+
+def detail_paths(job_id):
+    return (
+        os.path.join(RESULTS_DIR, f"{job_id}.review.json"),
+        os.path.join(RESULTS_DIR, f"{job_id}.review.pending"),
+    )
+
+
+def summary_review_details(improver, outcome):
+    if improver is None:
+        return None
+    try:
+        summary = improver.run_summary.to_dict()
+        if isinstance(summary, dict):
+            return sanitize_review_details(summary.get("review_details"), outcome)
+    except Exception:
+        pass  # Missing diagnostics must not hide a successful result or safe failure.
+    return None
+
+
+def save_review_details(job_id, details, logger):
+    if details is None:
+        return
+    path, pending = detail_paths(job_id)
+    try:
+        # Keep a compact companion, NOT the opt-in run summary. Failure to
+        # save details must not prevent a correctly labelled Word result.
+        with open(pending, "w", encoding="utf-8") as file:
+            json.dump(details, file, ensure_ascii=False)
+        os.replace(pending, path)
+    except Exception:
+        logger.warning("Could not save safe review details")
+        delete_files([path, pending], logger)
+
+
+def published_review_details(job_id, outcome, job):
+    if job is not None:
+        details = sanitize_review_details(job.get("review_details"), outcome)
+        if details is not None:
+            return details
+    path, _ = detail_paths(job_id)
+    try:
+        with open(path, "rb") as file:
+            data = file.read(32769)
+        if len(data) > 32768:
+            return None
+        return sanitize_review_details(json.loads(data), outcome)
+    except (OSError, ValueError, UnicodeError, RecursionError):
+        return None
 
 
 def published_result(job_id):
@@ -476,7 +535,7 @@ def check_status(job_id: str):
     job = jobs_lang.get(job_id)
     if job is not None:
         if job.get("error") or job.get("error_code"):
-            return failed_status(job.get("error_code"))
+            return failed_status(job.get("error_code"), job.get("review_details"))
         if not job.get("done"):
             return JSONResponse(
                 {"done": False, "status": job.get("status") or "Bearbetar dokument..."},
@@ -485,7 +544,8 @@ def check_status(job_id: str):
 
     output_path, outcome = published_result(job_id)
     if output_path and (job is None or job.get("outcome", outcome) == outcome):
-        return {"done": True, "outcome": outcome, "status": completed_message(outcome)}
+        return {"done": True, "outcome": outcome, "status": completed_message(outcome),
+                "review_details": published_review_details(job_id, outcome, job)}
     if job is not None:
         return failed_status("result_file_missing")
     # Keep the existing unknown-job polling contract (may be another instance).
@@ -500,7 +560,7 @@ def download_result(job_id: str):
     job = jobs_lang.get(job_id)
     if job is not None:
         if job.get("error") or job.get("error_code"):
-            return failed_status(job.get("error_code"))
+            return failed_status(job.get("error_code"), job.get("review_details"))
         if not job.get("done"):
             return JSONResponse({"error": "Result not found yet"}, status_code=202)
     output_path, outcome = published_result(job_id)
@@ -515,7 +575,7 @@ def download_result(job_id: str):
         filename=filename,
         headers={"X-JBG-Review-Outcome": outcome},
         media_type="application/vnd.openxmlformats-officedocument.wordprocessingml.document",
-        background=BackgroundTask(delete_files, [output_path], cleanup_logger),
+        background=BackgroundTask(delete_files, [output_path, *detail_paths(job_id)], cleanup_logger),
     )
 
 

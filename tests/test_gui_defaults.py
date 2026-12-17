@@ -90,6 +90,31 @@ class GuiDefaultsTests(unittest.TestCase):
         self.assertIn('form.setAttribute("aria-busy", "true")', script)
         self.assertIn('removeAttribute("aria-busy")', script)
 
+    def test_review_details_are_hidden_initially_and_use_text_only(self):
+        html = (ROOT / "templates" / "index.html").read_text(encoding="utf-8")
+        script = (ROOT / "static" / "javascript" / "script.js").read_text(encoding="utf-8")
+        import re
+        dialog = re.search(r'<dialog id="reviewDetails"[^>]*>', html)
+        self.assertIsNotNone(dialog)
+        self.assertNotRegex(dialog.group(0), r'\bopen\b')
+        self.assertIn('aria-labelledby="reviewDetailsTitle"', dialog.group(0))
+        self.assertIn('aria-describedby="reviewDetailsMessage"', dialog.group(0))
+        self.assertIn('<form method="dialog" class="review-details-actions">', html)
+        self.assertIn('<button type="submit" autofocus>Stäng</button>', html)
+        css = (ROOT / "static" / "styles" / "styles.css").read_text(encoding="utf-8")
+        self.assertIn('#reviewDetails:not([open])', css)
+        self.assertIn('#reviewDetails::backdrop', css)
+        show = script.split("function showReviewDetails(", 1)[1].split("let processingTimer", 1)[0]
+        self.assertIn("item.textContent = text;", show)
+        self.assertNotIn("innerHTML", show)
+        self.assertIn('showReviewDetails(data.review_details, "failed", {message: data.status})', script)
+        self.assertIn('if (outcome === "complete" && !downloadFailed) return;', show)
+        self.assertIn('panel.showModal()', show)
+        self.assertIn('if (reviewDialog.open) reviewDialog.close();', script)
+        self.assertIn('showReviewDetails(details, outcome, {downloadFailed: true});', script)
+        self.assertIn('downloadResult(jobId, originalFilename, data.outcome, data.review_details)', script)
+        self.assertIn('response.headers.get("X-JBG-Review-Outcome") !== outcome', script)
+
     def test_preflight_messages_match_backend_and_only_known_rejections_unlock(self):
         import json
         import re

@@ -223,6 +223,10 @@ class JBGLanguageImprover:
         return final_output_path
 
     def _set_review_outcome(self):
+        # Both review phases have finished; include the stop reason in the
+        # report before rendering, not only in the final diagnostic JSON.
+        if self.review_control.stopped_by is not None:
+            self.run_summary.stopped_by = self.review_control.stopped_by.to_dict()
         local = self.run_summary.local_review or {}
         global_summary = self.run_summary.global_findings or {}
         global_coverage = global_summary.get("coverage") or {}

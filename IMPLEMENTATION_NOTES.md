@@ -560,3 +560,61 @@ do not infer it from deployment success. No production promotion.
 - Offline verification uses a substitute for the mocked SDK interfaces;
   the real SDK, native PowerShell and full maintainer pytest/GUI run are
   still required. No real API call or Azure deployment.
+
+
+## Patch 10D – visible review outcomes and regression tests
+
+- Maintainer tested 10C in pytest and GUI and pushed c10f117c3daeb4a5587b66b3d688c76559703bb8.
+  Root files and all directory tree hashes matched the local baseline
+  (118 tracked files). VERSION stays 1.2.2 pending 10E.
+- Build a stable, payload-free review_details projection from RunSummary
+  with independently derived local/global states, validated coverage
+  counters, deduplicated code/phase reasons and catalogue-owned messages.
+  Never expose provider error strings, document text, filename, model,
+  prompt or key in this projection. Preserve existing diagnostic keys,
+  including legacy succeeded and per-part failures. First permanent
+  stop is captured before Word rendering as well as after thread shutdown.
+- GUI renders terminal coverage and reasons using textContent. Counts
+  explicitly describe model parts, not words or applied proposals. Keep
+  distinct complete/partial/failed status styles and partial filename.
+  No download for a failed job or mismatched outcome header. Document
+  report and mandatory minimal partial notice use the same presentation
+  data; distinguish accepted global findings from comments applied.
+- A compact sanitized companion in RESULTS_DIR is staged and renamed
+  before publishing the DOCX. It is not a full diagnostic artifact.
+  Revalidate when serving, reconstruct messages from the catalogue,
+  bound reads to 32 KiB, and never trust raw persisted text. Retain the
+  authoritative complete/partial result filename and known failed-job
+  protection. If companion persistence or parsing fails, report missing
+  detail without changing outcome. Delete companion and pending file
+  on failure or download; existing periodic cleanup covers leftovers.
+  Failed-job status remains in memory only, as before.
+- Tests extend safe errors, coverage, zero proposals/empty text,
+  cross-phase stops, partial DOCX, restart fallback, missing/corrupt
+  metadata, sidecar-write failure and atomic-publication failure,
+  retention, GUI states and download mismatches. Optional dependency-
+  free Node regression test exercises actual polling and download
+  functions with mocked DOM/HTTP. Existing frozen-replay and XML
+  integrity/protection tests are unchanged.
+- No changes to upload metadata preflight, model retry or admission,
+  quality guards, anchor resolution, dependencies, Azure workflows
+  or version. Offline local checks use an OpenAI substitute only for
+  mocked interfaces. Maintainer full pytest, real SDK and GUI checks
+  are still required; no real API call or Azure deployment.
+
+
+### Patch 10D.1 – show review details only when needed
+
+- Maintainer verified 10D in pytest and the GUI. A normal complete download
+  now displays only the existing green success message. Partial or failed
+  reviews and failed downloads open the existing safe review details in a
+  native modal dialog, with a specific title and Stäng/Escape dismissal.
+  If download fails after a complete model review, the modal describes
+  the download error without mislabelling completed model coverage.
+- Upload rejection and unknown polling status keep their existing inline
+  messages. Reset/close the dialog at the start of a new run; do not
+  unlock the processing form or change the download flow.
+- No changes to backend, Word report, diagnostic schema, retention,
+  scheduling, version or quality/anchor guards. Node regression cases
+  include complete success with and without metadata, partial/failure,
+  missing detail and both outcome-header mismatch paths.

@@ -38,10 +38,12 @@ try:
     from app.src.JBGDocxPackage import DocxPackage
     from app.src.JBGRevisionIds import max_revision_id
     from app.src.JBGEditLevel import get_edit_profile
+    from app.src.JBGReviewOutcome import build_review_details
 except ModuleNotFoundError:
     from JBGDocxPackage import DocxPackage
     from JBGRevisionIds import max_revision_id
     from JBGEditLevel import get_edit_profile
+    from JBGReviewOutcome import build_review_details
 
 
 W_NS = "http://schemas.openxmlformats.org/wordprocessingml/2006/main"
@@ -216,7 +218,10 @@ def _global_blocks(summary: dict) -> list[AboutBlock]:
     rows.append(["Totalt", _fmt_int(accepted)])
     blocks = [title, AboutBlock("table", rows=rows, numeric_columns=(1,))]
     if accepted:
-        blocks.append(AboutBlock("paragraph", [("Iakttagelserna finns som kommentarer i dokumentet.", False)]))
+        applied = global_findings.get("comments_applied")
+        message = ("Iakttagelserna finns som kommentarer i dokumentet." if applied is None or applied == accepted
+                   else f"{applied} av {accepted} godkända iakttagelser kunde föras in som kommentarer.")
+        blocks.append(AboutBlock("paragraph", [(message, False)]))
     return blocks
 
 
@@ -258,14 +263,44 @@ def partial_review_blocks(summary: dict, *, heading=False) -> list[AboutBlock]:
         ("Språkgranskningen kunde inte slutföras. Uteblivna förslag betyder inte att texten är felfri. "
          "Bedöm även de delar som inte granskades.", False),
     ]))
-    global_findings = summary.get("global_findings") or {}
-    for label, coverage in (("Lokal granskning", summary.get("local_review") or {}),
-                            ("Global granskning", global_findings.get("coverage") or {})):
-        if coverage.get("completed", 0) < coverage.get("planned", 0):
-            blocks.append(_item(label, f"{coverage['completed']} av {coverage['planned']} delar granskade. "
-                                f"{coverage['failed']} misslyckades, {coverage['skipped']} hoppades över."))
-    if global_findings.get("errors") and not global_findings.get("coverage"):
-        blocks.append(_item("Global granskning", "Kunde inte slutföras."))
+    blocks.extend(review_detail_blocks(summary))
+    return blocks
+
+
+def review_detail_blocks(summary: dict) -> list[AboutBlock]:
+    """The same payload-free coverage and reasons used by the status API."""
+    details = build_review_details(summary)
+    if details is None:
+        return []
+    blocks = []
+    phase_names = {"local": "Lokal granskning", "global": "Global granskning", "job": "Bearbetning"}
+    states = {
+        "complete": "Fullständigt genomförd",
+        "partial": "Delvis genomförd",
+        "failed": "Misslyckad",
+        "skipped": "Hoppades över",
+        "no_text": "Ingen granskningsbar text",
+        "unknown": "Täckningsuppgifter saknas",
+        "not_requested": "Inte vald",
+    }
+    for phase in ("local", "global"):
+        row = details[phase]
+        counts = row["coverage"]
+        message = states[row["state"]] + "."
+        if counts is not None and counts["planned"]:
+            message += (f" {counts['completed']} av {counts['planned']} delar granskade. "
+                        f"{counts['failed']} misslyckades, {counts['skipped']} hoppades över.")
+            if counts["pending"]:
+                message += f" {counts['pending']} delar saknar slutstatus."
+        blocks.append(_item(phase_names[phase], message))
+    blocks.append(AboutBlock("paragraph", [(
+        "Täckningen avser delar som språkmodellen har granskat, inte andelen ord eller "
+        "antalet förslag som klarade skyddskontrollerna eller kunde föras in i Word.", False)]))
+    for reason in details["reasons"]:
+        blocks.append(_item(f"Felorsak – {phase_names[reason['phase']]}", reason["message"]))
+    if details["stopped_by"]:
+        blocks.append(_item("Stoppade anrop", "Nya anrop stoppades efter ett permanent API-fel. "
+                            "Redan påbörjade anrop fick avslutas."))
     return blocks
 
 
@@ -276,7 +311,11 @@ def build_about_section_blocks(summary: dict, tracked: bool) -> list[AboutBlock]
     Avsnittet slutar alltid med ett stycke (där bokmärket slutar).
     """
     blocks = [AboutBlock("heading", [(ABOUT_HEADING, False)])]
-    blocks.extend(partial_review_blocks(summary))
+    if summary.get("review_outcome") == "partial":
+        blocks.extend(partial_review_blocks(summary))
+    elif summary.get("review_outcome") == "complete":
+        blocks.append(_item("Granskningsutfall", "Fullständigt genomförd granskning."))
+        blocks.extend(review_detail_blocks(summary))
     blocks.append(AboutBlock("paragraph", [(
         "Det här dokumentet har granskats med en klarspråkningstjänst. "
         "Förslagen till ändringar har tagits fram av en AI-språkmodell.",

@@ -122,7 +122,47 @@ even when the optional About section was unchecked. Failure to insert
 that notice or to publish the file fails the job. A successful response
 with no proposals still yields a complete result when all required
 parts completed. Detailed reason and coverage presentation in the GUI
-is planned for 10D.
+is implemented in 10D.
+
+### Visible review outcomes (patch 10D)
+
+Once a job is terminal, status responses and the opt-in run summary
+include a shared `review_details` object (or null when unavailable).
+It contains the overall outcome, independent local/global phase states
+(complete, partial, failed, skipped, no_text, not_requested or unknown),
+validated coverage counts, deduplicated safe error codes/messages and
+the first permanent stop. A successful response with no proposals is
+different from a document with no reviewable text. These counts refer to
+model review parts, not the percentage of words, the quality of the
+document or the number of proposals that were applied. A result-write
+failure remains a failed job even if both model reviews completed.
+
+The GUI shows only its normal green completion message after a fully
+successful download. For partial or failed reviews and failed downloads,
+a modal dialog shows the available coverage and safe reasons; dismiss
+with Stäng or Escape. Failed uploads or unknown polling status continue
+to use the existing inline messages. The partial warning and filename
+remain unchanged. The same
+coverage/reasons appear in the optional Word report and in the mandatory
+minimal partial-result notice when the report option is off. The Word
+report also distinguishes accepted global findings from rendered
+comments. Existing tracked insertion, anchor and quality guards stay
+unchanged.
+
+A small `<job_id>.review.json` companion stored in the results directory
+contains only validated counts, fixed phase states, error codes and
+catalogue-owned messages. It is not the opt-in full run summary and
+contains no filename, document text, prompt, key or upstream error.
+It is written before the result is published, removed with the result on
+download or by the existing one-hour cleanup threshold, and removed on
+publication failure. If it is missing, invalid, or cannot be written,
+the result filename still governs complete/partial outcome; the GUI
+states that detailed information is unavailable. A failed job is not
+persisted as a downloadable result; loss of that job's in-memory status
+still leaves the existing unknown-job polling behavior. No metadata can
+authorize publication or downgrade a partial result to complete.
+The optional dependency-free GUI regression check is
+`node tests/test_review_outcome_gui.cjs` (when Node.js is installed).
 
 Diagnostic retention remains opt-in for
 the uploaded document and content-bearing JSON files; the failure contract
@@ -388,7 +428,7 @@ accepted proposals rather than reusing an old trimmed structure.
 | What | Kept |
 |---|---|
 | The uploaded Word file and its JSON files | deleted as soon as the run is finished, also after an error |
-| The result file | deleted as soon as it has been downloaded; at most 1 hour if it is never downloaded |
+| The result file and sanitized review-details companion | deleted after download; otherwise eligible for cleanup after 1 hour |
 | Logs (`logs/<job_id>.log`) | 30 days; they contain no document text, only element ids, reasons and text lengths |
 | Unpacked working copies of the Word file | deleted as soon as each step is done |
 | A job's status in memory | 1 hour after the job finished (24 hours for unfinished jobs) |
@@ -443,6 +483,7 @@ JBGLangImprover/
 │       ├── JBGLangImprovSuggestorAI.py    local review and checks
 │       ├── JBGGlobalAnalyzerAI.py         global review and its validation
 │       ├── JBGModelClient.py              OpenAI client, retries, parallel limit
+│       ├── JBGReviewOutcome.py            Sanitized terminal coverage and reasons
 │       ├── JBGUsageTracker.py             token counting
 │       ├── JBGChangePlanner.py, JBGTokenDiffEngine.py
 │       ├── JBGTrackedChangesRenderer.py, JBGSimpleMarkupRenderer.py
