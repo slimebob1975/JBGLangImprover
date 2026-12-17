@@ -105,7 +105,7 @@ jobs:
           unzip -tq "$DEPLOY_DIR/release.zip"
 
       - name: Login to Azure
-        uses: azure/login@v2
+        uses: azure/login@v3.1.0
         with:
             auth-type: IDENTITY
             tenant-id: ${{ secrets.AZURE_TENANT_ID }}

@@ -292,7 +292,7 @@ class DeploymentTestGateTests(unittest.TestCase):
 
                 self.assertEqual([step.get("uses", step.get("name")) for step in deploy["steps"]], [
                     "Create isolated deployment directory", "actions/download-artifact@v7",
-                    "Verify downloaded release ZIP", "azure/login@v2", "azure/webapps-deploy@v3",
+                    "Verify downloaded release ZIP", "azure/login@v3.1.0", "azure/webapps-deploy@v3",
                 ])
                 create, download, verify, login, release = deploy["steps"]
                 self.assertIn('mktemp -d "$RUNNER_TEMP/langimprover-deploy.XXXXXX"', create["run"])

@@ -639,9 +639,13 @@ the build, not in Azure's `startup.sh`.
 Both workflows use checkout v5, setup-python v6, upload-artifact v6 and
 download-artifact v7 (Node 24 actions; self-hosted runner 2.327.1 or later
 required). Runner 2.338.2 was verified in the service's run logs; the same
-host successfully ran these versions for the sister service. Azure login
-remains v2 with managed identity, and webapps-deploy remains v3. No
-application Node.js toolchain is introduced.
+host successfully ran these versions for the sister service. Patch 12
+prepares Azure Login v3.1.0 (immutable upstream release using Node 24),
+with the existing system-assigned managed identity (`auth-type: IDENTITY`).
+The tenant/subscription inputs, permissions and deployment targets remain
+unchanged; there is no OIDC or client-ID migration. Webapps-deploy remains
+v3. No application Node.js toolchain is introduced. Actual dev verification
+of the upgraded login action is required before accepting patch 12.
 
 Release regression tests parse the workflow YAML (PyYAML is an explicit
 test dependency), check triggers, gates, artifact handoff and Azure
@@ -716,13 +720,32 @@ before promoting to prod.
    do not trigger another deployment solely to tick those items.
    Production promotion requires a separate decision.
 
-Patch 11C changes only release documentation and `VERSION`. Patches 11A/B
-were approved by the maintainer; the detailed local test and Word verification
-record remains to be completed. The 1.2.3 technical dev deployment succeeded
-at `f83131a` after the 10E.1 direct HTTPX dependency correction; its separate
-practical smoke-test outcome was not recorded. Carry those checks forward to
-1.2.4. The Azure Login v2 Node runtime warning remains a separate backlog item;
-11C does not change dependencies, authentication or workflow versions.
+Patch 11C changed only release documentation and `VERSION`. The 1.2.4
+technical dev release succeeded at `3bfa829` (619 passed, 1 skipped,
+360 subtests passed), and the maintainer reported positive Azure dev tests.
+The exact local counts, Word build and individual manual observations were
+not supplied. The separate historical 1.2.3 practical smoke test was not
+recorded. Patch 11C did not change dependencies or workflows.
+
+### Node 24 deployment maintenance (patch 12)
+
+Patch 12 updates only the Azure Login action reference in the two workflows,
+the matching regression assertion and documentation. VERSION stays 1.2.4.
+Local pytest and the workflow/packaging checks are required before merging to
+dev. In the exact resulting dev Actions run, additionally verify:
+
+- Azure Login v3.1.0 resolves and logs in using system-assigned managed identity;
+  no Node 20 runtime deprecation warning remains.
+- Fresh dependency installation, full pytest, archive creation, artifact
+  download and digest/ZIP verification all succeed before deployment.
+- OneDeploy succeeds for the dev slot. Check /healthz and /config plus the GUI
+  version (1.2.4 with the new commit) and a non-sensitive review/download.
+
+Do not change authentication, secrets or runner settings to suppress warnings.
+The prod workflow definition is updated for a future separate promotion, but
+patch 12 tests deploy only to dev. Do not push or dispatch a prod deployment.
+Record the exact successful Actions run and practical outcome before deleting
+the patch 12 feature branch.
 
 ---
 

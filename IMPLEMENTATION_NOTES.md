@@ -1068,3 +1068,78 @@ checks, and no new support for comments in headers/footers/text boxes.
   acceptance are confirmed; promote to prod only by a separate decision.
 - The azure/login@v2 Node 20 runtime warning remains separate postponed
   maintenance. Do not alter managed-identity authentication to resolve it.
+
+
+### Confirmed 11C dev release (2026-12-17)
+
+The maintainer reported the 11C application script and full pytest passed,
+with VERSION 1.2.4; its frozen comparison is an earlier mandatory step.
+11C was committed as `c18e50c1ff737fb8c25df25f76eaf2b4a52a2453` and merged into
+dev at `3bfa82924c4afeb7d53200c92b243162086b8568`.
+[Actions run 50049849753](https://github.com/slimebob1975/JBGLangImprover/actions/runs/50049849753)
+completed successfully: fresh Linux dependency installation; 619 passed,
+1 skipped and 360 subtests passed in 28.68 s; ZIP creation from 125 tracked
+files plus build_info.json; upload/download, digest/ZIP checks; successful
+Azure CLI login using system-assigned managed identity; successful OneDeploy
+of the verified ZIP to the dev slot. The single skip is consistent with the
+Windows-only test; its reason was not printed. The runner was 2.338.2.
+The deploy log still reported Azure Login v2 using Node 24 rather than its
+original Node 20 runtime.
+
+The maintainer explicitly reported positive tests of the Azure dev version.
+This closes the overall practical acceptance for 1.2.4, together with the
+prior 11B approval. Exact Windows counts/skip reasons, Word version/build,
+individual independent accept/reject and save/reopen observations and health/
+config details were not supplied; do not record them as separately observed.
+There was no distinct practical test report for the earlier 1.2.3 deployment.
+No production deployment is implied by these approvals.
+
+## Patch 12 – Azure Login Node 24 maintenance
+
+### Scope and source verification
+
+The preparation source tree matches dev commit
+`3bfa82924c4afeb7d53200c92b243162086b8568` (tree
+`c867e1eb094ac3eb2abfda9e5650752aabb4da6e`, 125 tracked files).
+In the [upstream v3.1.0 release](https://github.com/Azure/login/releases/tag/v3.1.0)
+(published 2026-09-10, marked immutable in the GitHub release API),
+the tag resolves to commit `a641126d1b8aa4d1fa005f4f92df94a3a4c4c906`.
+The [tagged action metadata](https://github.com/Azure/login/blob/v3.1.0/action.yml)
+specifies `node24` and continues to accept IDENTITY, tenant-id and
+subscription-id. The existing runner already executes Node 24 actions.
+The sister service now uses azure/login@v3, but its explicit client-ID
+configuration is different; do not copy it or migrate the authentication mode.
+GitHub's [Node 20 deprecation notice](https://github.blog/changelog/2025-09-19-deprecation-of-node-20-on-github-actions-runners/)
+explains the migration to Node 24.
+
+Replace only the `uses: azure/login@v2` value with `azure/login@v3.1.0`
+in the dev and prod workflow definitions and their exact expected action
+in `tests/test_release_automation.py`. Use the explicit immutable release
+rather than an unpinned moving v3 tag. Leave the login inputs, runner,
+permissions, tenant/subscription secret references, Azure app, dev/prod
+slot names, test gates, archive generation and artifact verification
+unchanged. No OIDC, client-ID, credentials, Node workaround, dependency,
+application/runtime or VERSION change. The static workflow regression
+continues to require the exact authentication parameters, deployment targets
+and build/deploy step sequence. Actual Azure login is not tested by the
+mocked regression suite and must be confirmed on the real Linux runner.
+
+The prod workflow edit is preparation only. A push to the feature branch
+must not deploy either environment; merging/pushing dev triggers only dev.
+Do not push/merge prod or dispatch its workflow during patch 12.
+
+### Acceptance
+
+Apply on a clean feature branch from the verified dev SHA. Run full pytest
+with skip reasons (two Linux shell execution tests skip on Windows), and
+review the exact six-file scope and unchanged VERSION. After the local gate,
+merge/push to dev and verify the actual Actions run: fresh venv/test results,
+package/digest, artifact transfer and ZIP verification, Azure Login action
+resolution to v3.1.0 and successful system-assigned managed identity login,
+OneDeploy to the dev slot, absence of the Node 20 warning, and deployed
+health/config/version and practical non-sensitive GUI review/download.
+If the login fails or a new warning appears, investigate rather than changing
+credentials or disabling the test/integrity gates. Only after technical and
+practical approval clean up the feature branch. Production promotion remains
+separate. Subsequent work should investigate download retry and the privacy/
+retention contract before implementing it; no change to retention here.

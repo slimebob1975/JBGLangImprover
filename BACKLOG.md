@@ -2,18 +2,14 @@
 
 ## Release status and next development cycles (priority order)
 
-Version 1.2.4 is prepared on `feature/footnote-motivation-comments`
-(patch 11C). The maintainer approved 11A and 11B; the latter is committed
-and pushed. The frozen comparisons confirm unchanged text-edit outcomes.
-Full 11C pytest, the detailed Word verification record, merge, dev
-workflow and deployed smoke test are release gates.
-
-The last technically verified dev deployment in this record is 1.2.3
-on 2026-12-17 (`f83131a`,
-[Actions run 50024962460](https://github.com/slimebob1975/JBGLangImprover/actions/runs/50024962460)).
-Its separate practical DOCX smoke test was not reported; the corresponding
-acceptance checks are carried forward to 1.2.4. The stability
-and failure-reporting cycles were informed by comparison with the
+Version 1.2.4 (patches 11A–C) has passed local pytest, technical dev
+release acceptance and the maintainer's practical Azure dev tests.
+It was merged on 2026-12-17 at `3bfa829`
+([Actions run 50049849753](https://github.com/slimebob1975/JBGLangImprover/actions/runs/50049849753)).
+Patch 12 is a separate workflow-maintenance change, prepared on
+`feature/azure-login-node24`; VERSION remains 1.2.4, and the new deployment
+is not yet verified. Production promotion is not part of this patch.
+The stability and failure-reporting cycles were informed by comparison with the
 sister service JBGtranscription (Transkriberingshjälpen). Keep the two
 codebases, application identities, deployment settings and document
 pipelines separate. Develop and test each patch on a feature branch;
@@ -221,29 +217,46 @@ Sister-service references: [model/key preflight (16 Dec)](https://github.com/sli
   scope expansion. The historical 55-proposal list was not replayed for 11C.
   See IMPLEMENTATION_NOTES for comparison scope and limitations. Only documentation
   and VERSION change in 11C.
-- [ ] **11C – Local release gate.** Full pytest with skip reasons, frozen
-  word-level comparison against 11A, and review of the production Word probes
-  (including both comments on the same note, precise/fallback placement, existing
-  comments, navigation, numbering, no repair prompts, independent accept/reject
-  and save/reopen). Record actual Word build and observations; exercise a
-  representative non-sensitive document through the service with motivations on.
-  Reuse verified observations from 11B, repeating any checks not yet performed.
-- [ ] **11C – Dev release acceptance.** Merge/push to dev only after the local
-  gate. Verify the exact Actions commit, fresh dependency installation, full pytest,
-  release archive/digest, managed-identity login and dev-slot deployment. Verify
-  health/build metadata and a practical review/download in the dev GUI and Word.
-  Carry forward the incomplete practical 1.2.3 checks. Delete the feature branch
-  only once verified. Production promotion is separate.
+- [x] **11C – Local release gate (maintainer approval).** The application
+  script reported full pytest passing and VERSION 1.2.4; its frozen word-level
+  comparison must also succeed before pytest. The maintainer previously approved
+  the practical 11B Word results. Exact local test counts/skip reasons, Word
+  build and individual manual observations (including independent accept/reject
+  and save/reopen) were not supplied; do not infer those details.
+- [x] **11C – Technical dev release acceptance.** `c18e50c` was merged into
+  dev at `3bfa82924c4afeb7d53200c92b243162086b8568`. The successful
+  [Actions run 50049849753](https://github.com/slimebob1975/JBGLangImprover/actions/runs/50049849753)
+  reported 619 passed, 1 skipped and 360 subtests passed. The archive contained
+  125 tracked files plus build_info.json; download, digest/ZIP verification,
+  managed-identity login and OneDeploy to the dev slot succeeded. The individual
+  Linux skip reason was not printed. The Azure Login v2 Node warning remains.
+- [x] **11C – Practical dev acceptance (maintainer report).** The maintainer
+  explicitly reported positive tests of the Azure dev version on 2026-12-17.
+  This is overall practical approval; detailed health/config, individual Word
+  observations and the separate historical 1.2.3 smoke-test record were not
+  provided. Keep this distinction in IMPLEMENTATION_NOTES. The feature branch
+  can now be cleaned up; production promotion is separate.
 
-### Release maintenance
+### Patch 12 – Azure Login Node 24 maintenance
 
-- [ ] Upgrade `azure/login@v2` to a supported Node 24 version in a
-  separate dev-tested patch, preserving system-assigned managed identity
-  (`auth-type: IDENTITY`), tenant/subscription references and deployment
-  targets. Both successful 1.2.2 and 1.2.3 runs used v2 under Node 24;
-  GitHub reported its runtime deprecation. Do not change authentication to OIDC merely
-  for this action upgrade. Prefer completing this before production
-  promotion.
+- [x] **12 – Workflow maintenance (prepared).** Upgrade both workflow
+  definitions from `azure/login@v2` to the immutable release `azure/login@v3.1.0`
+  (Node 24) and update the exact action assertion in the workflow regression
+  test. Retain all other workflow values, including system-assigned managed
+  identity (`auth-type: IDENTITY`), tenant/subscription references, permissions,
+  build/test/archive gates and app/slot targets. VERSION remains 1.2.4. The
+  prod workflow file is prepared on the feature branch/dev only; do not run
+  or push the prod branch as part of this maintenance.
+- [ ] **12 – Local gate.** Review the six expected changed files, run full
+  pytest with skip reasons, and confirm VERSION and authentication settings
+  are unchanged. Commit/push the feature branch and merge into dev only after
+  this succeeds.
+- [ ] **12 – Dev acceptance.** Verify the exact pushed commit's fresh Linux
+  regression suite, archive/digest and ZIP checks, Azure Login v3.1.0 using
+  system-assigned managed identity, OneDeploy to dev and absence of the Node
+  20 deprecation warning. Check health/version/build information and a small
+  non-sensitive review in the deployed GUI. Record the outcome and clean up
+  the merged feature branch only after approval. No prod deployment.
 
 ### Later candidates from the sister service (not yet committed to release scope)
 
