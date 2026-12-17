@@ -481,8 +481,27 @@ during a restart or deployment, the result cannot be recovered; 24 hours
 is a maximum access window, not a backup or availability guarantee.
 Transfers already underway at expiry may complete or be interrupted by
 cleanup. No application-level encryption, delivery acknowledgement or
-persistent browser history is introduced. The GUI still starts one
-automatic download; the manual retry button comes in 13C.
+persistent browser history is introduced. The GUI continues to start one automatic download.
+
+### Repeat download in the GUI (13C)
+
+After a completed or partial review the **Starta** button becomes
+**Ladda ner igen** when delivery succeeds, or **Försök ladda ner igen**
+if delivery fails temporarily. The manual button is a non-submit
+button that makes only another GET for the same result. Form controls
+remain locked; duplicate clicks, Enter and synthetic submit events
+cannot start a second review. While a download is in progress the
+button is disabled and marked busy. Reload the page to start a new review.
+
+A complete result keeps the normal success status without a modal.
+A partial result keeps its distinct filename and warning on every
+successful download. Transient errors keep the retry button; an
+authoritative HTTP 404 with `download_result_unavailable` disables it
+and explains that the file may have expired or disappeared. A generic
+proxy error is not proof of expiration. Job ID, filename, outcome and
+sanitized details stay only in the current page's memory, not browser
+history/storage or a cached copy of the DOCX. New access does not renew
+the 24-hour server deadline. Reloading loses the repeat-download state.
 
 | What | Kept |
 |---|---|

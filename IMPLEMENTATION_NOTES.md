@@ -1287,3 +1287,53 @@ publication timestamp/rename failures and existing runtime isolation.
 For local acceptance, run full pytest; then review a non-sensitive test DOCX
 in the GUI and verify a second GET of the same job returns the same bytes,
 with no new model call or timestamp change. No merge to dev until 13D.
+
+
+## Patch 13C – Repeat and retry the same result in the current GUI
+
+Preparation uses the pushed 13B commit
+`6dc390a27ed87c3920d310c4c0cdfaf350cee62a`
+on `feature/repeat-downloads`. All seven changed blob hashes match the
+locally prepared patch, one commit ahead of 13A. Maintainer reported
+all local checks green before pushing.
+
+- Initial form submission and polling remain asynchronous and perform the
+  original automatic download when a complete/partial outcome is confirmed.
+  Only these confirmed outcomes populate a single current-result record
+  (job ID, original filename, outcome, sanitized details) in page memory.
+  Do not persist result IDs, documents or new preferences. The existing
+  API key behavior is unchanged.
+- The existing button changes from submit to type=button; after success it
+  reads Ladda ner igen, after transient delivery failure Försök ladda ner
+  igen. Reuse the same 13A full HTTP 200 / MIME / body-size / outcome
+  validation function; no upload, new model call, result regeneration,
+  persistent byte cache, or extension of the 13B expiry.
+- Disable the button and set aria-busy synchronously before every download
+  to avoid duplicate attempts, including the first automatic transfer.
+  Form settings stay locked. A separate submission guard prevents Enter,
+  duplicate submit events and new review starts after any possible job
+  start. Only an authoritative preflight rejection restores the original
+  submission state. No new retry path for failed/uncertain reviews.
+- Keep the failure-only modal design: full successful result no modal;
+  partial result shows the warning and retains the partial filename on
+  every download; retryable transfer failure shows a fixed prompt to
+  retry. Distinguish an authoritative HTTP 404 with
+  download_result_unavailable from arbitrary proxy/network errors. On the
+  authoritative response clear the result reference, disable the button
+  and explain that the result may have expired or disappeared. Polling
+  recognizes the same fixed unavailable response. No raw proxy text is
+  shown. Status requests now also explicitly request no-store.
+- No server/retention/model/renderer/dependency/workflow/VERSION change
+  (1.2.4). A reload resets page-local download state; no result history
+  or resume protocol. The existing CSS, template layout and modal remain.
+
+The dependency-free Node regression now executes the full frontend
+script with a fake DOM and mocked HTTP routes. It exercises the real
+submit and click handlers, one POST followed by repeated GETs for the
+same result, filenames, popup, busy states, duplicate clicks/submits,
+network/body/status/outcome errors, retry, authoritative vs arbitrary
+404, unavailable status, known preflight rejection and uncertain/failed
+review lock. The ordinary Python suite contains a static GUI contract
+check for environments without Node. Real native browser/Word
+behavior still needs a practical local check. Keep the feature branch
+through the 13D release gate.

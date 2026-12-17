@@ -195,8 +195,23 @@ async function readUploadRejection(response) {
     }
 }
 
+// Only the current page/tab remembers a completed job. Nothing here is
+// written to browser storage. Once a review may have started, a submit
+// event must never start another review (including Enter in the form).
+let reviewStarted = false;
+let currentResult = null;
+let downloadInProgress = false;
+const resultUnavailableMessage = "Resultatfilen är inte längre tillgänglig. Den kan ha gallrats eller försvunnit. Ladda om sidan för att starta en ny granskning.";
+
+document.getElementById("button").addEventListener("click", async event => {
+    if (!currentResult) return; // Normal submit button before the first review.
+    event.preventDefault();
+    await downloadCurrentResult();
+});
+
 document.getElementById("uploadForm").addEventListener("submit", async (e) => {
     e.preventDefault();
+    if (reviewStarted) return;
 
     const fileInput = document.getElementById("documentFile");
     const file = fileInput.files[0];
@@ -220,6 +235,7 @@ document.getElementById("uploadForm").addEventListener("submit", async (e) => {
         return;
     }
 
+    reviewStarted = true;
     const restoreRejectedUpload = lockUI();
     startProcessing();
 
@@ -246,6 +262,7 @@ document.getElementById("uploadForm").addEventListener("submit", async (e) => {
             const message = await readUploadRejection(res);
             if (message) {
                 restoreRejectedUpload();
+                reviewStarted = false;
                 updateStatus(message + " Ingen språkgranskning startades.", "status-error");
                 return;
             }
@@ -263,14 +280,63 @@ document.getElementById("uploadForm").addEventListener("submit", async (e) => {
     }
 });
 
+function setDownloadButton(label, disabled, title) {
+    const button = document.getElementById("button");
+    button.type = "button"; // Never a submit button after review completion.
+    button.textContent = label;
+    button.disabled = disabled;
+    button.title = title;
+}
+
+function markResultUnavailable() {
+    currentResult = null;
+    setDownloadButton("Resultatfilen är inte tillgänglig", true, resultUnavailableMessage);
+}
+
+function showResultUnavailable(details, outcome) {
+    updateStatus(resultUnavailableMessage, "status-error");
+    showReviewDetails(details, outcome, {downloadFailed: true, unavailable: true});
+}
+
+async function downloadCurrentResult() {
+    if (!currentResult || downloadInProgress) return;
+    downloadInProgress = true; // Set synchronously before any await.
+    const {jobId, originalFilename, outcome, details} = currentResult;
+    const button = document.getElementById("button");
+    setDownloadButton("Laddar ner…", true, "Hämtar det färdiga resultatet.");
+    button.setAttribute("aria-busy", "true");
+    const dialog = document.getElementById("reviewDetails");
+    if (dialog.open) dialog.close();
+    updateStatus(outcome === "partial" ? "Hämtar delvis granskat dokument…" : "Hämtar resultatfilen…", "status-info");
+
+    let delivery = "retry";
+    try {
+        delivery = await downloadResult(jobId, originalFilename, outcome, details);
+    } finally {
+        downloadInProgress = false;
+        button.removeAttribute("aria-busy");
+        if (delivery === "unavailable") {
+            markResultUnavailable();
+        } else {
+            setDownloadButton(delivery === "downloaded" ? "Ladda ner igen" : "Försök ladda ner igen",
+                false, "Hämta samma dokument utan ny språkgranskning. Resultatet sparas i högst 24 timmar från publicering.");
+        }
+    }
+}
+
 // Poll sequentially so slow responses cannot trigger duplicate downloads.
 async function pollForResult(jobId, originalFilename) {
     let consecutiveFailures = 0;
     while (true) {
         await new Promise(resolve => setTimeout(resolve, 5000));
         try {
-            const res = await fetch(`/status/${jobId}`);
+            const res = await fetch(`/status/${jobId}`, {cache: "no-store"});
             const data = await res.json();
+            if (res.status === 404 && data.error_code === "download_result_unavailable") {
+                markResultUnavailable();
+                showResultUnavailable(null, null);
+                return;
+            }
             if (data.error) {
                 updateStatus(data.status || "Ett fel uppstod vid språkgranskningen.", "status-error");
                 showReviewDetails(data.review_details, "failed", {message: data.status});
@@ -284,13 +350,13 @@ async function pollForResult(jobId, originalFilename) {
             }
             consecutiveFailures = 0;
             if (data.done) {
-                updateStatus(data.outcome === "partial" ? "Hämtar delvis granskat dokument…" : "Hämtar resultatfilen…", "status-info");
-                await downloadResult(jobId, originalFilename, data.outcome, data.review_details);
+                currentResult = {jobId, originalFilename, outcome: data.outcome, details: data.review_details};
+                await downloadCurrentResult();
                 return;
             }
             updateStatus(data.status || "Dokumentet granskas och bearbetas.", "status-info");
         } catch (err) {
-            console.warn(`Misslyckades med att hämta status för ${jobId}:`, err);
+            console.warn("Misslyckades med att hämta status");
             if (++consecutiveFailures >= 3) {
                 updateStatus("Kunde inte hämta status. Bearbetningen kan fortfarande pågå på servern.", "status-error");
                 return;
@@ -305,6 +371,16 @@ async function downloadResult(jobId, originalFilename, outcome, details) {
     try {
         if (!["complete", "partial"].includes(outcome)) throw new Error("Unexpected review outcome");
         const response = await fetch(`/download/${jobId}`, {cache: "no-store"});
+        // An authoritative 404 is terminal for this result, but a proxy's
+        // arbitrary 404 page or a network/transfer error remains retryable.
+        if (response.status === 404) {
+            let code = null;
+            try { code = (await response.json())?.error_code; } catch {}
+            if (code === "download_result_unavailable") {
+                showResultUnavailable(details, outcome);
+                return "unavailable";
+            }
+        }
         const type = (response.headers.get("content-type") || "").split(";", 1)[0].trim().toLowerCase();
         if (response.status !== 200 || !response.ok || response.headers.has("Content-Range") ||
             type !== "application/vnd.openxmlformats-officedocument.wordprocessingml.document") {
@@ -340,11 +416,13 @@ async function downloadResult(jobId, originalFilename, outcome, details) {
         } else {
             updateStatus("✅ Färdig! Filen laddades ner.", "status-success");
         }
+        return "downloaded";
     } catch (err) {
         // Do not surface exception/response text or a potentially sensitive URL.
         console.warn("Download failed");
-        updateStatus("❌ Kunde inte hämta resultatfil.", "status-error");
+        updateStatus("❌ Kunde inte hämta resultatfil. Försök igen.", "status-error");
         showReviewDetails(details, outcome, {downloadFailed: true});
+        return "retry";
     } finally {
         // Allow the browser time to consume the URL, then release it. This is
         // not a retry cache and does not persist the document anywhere.
@@ -353,7 +431,7 @@ async function downloadResult(jobId, originalFilename, outcome, details) {
 }
 
 // Use textContent, never insert the server response as HTML.
-function showReviewDetails(details, outcome, {downloadFailed = false, message = ""} = {}) {
+function showReviewDetails(details, outcome, {downloadFailed = false, unavailable = false, message = ""} = {}) {
     // Successful full reviews need only the ordinary green status line.
     if (outcome === "complete" && !downloadFailed) return;
 
@@ -363,8 +441,9 @@ function showReviewDetails(details, outcome, {downloadFailed = false, message = 
     const intro = document.getElementById("reviewDetailsMessage");
     panel.dataset.kind = downloadFailed || outcome === "failed" ? "error" : "warning";
     if (downloadFailed) {
-        title.textContent = "Resultatfilen kunde inte hämtas";
-        intro.textContent = "Granskningens omfattning visas nedan, men ingen resultatfil kunde laddas ner.";
+        title.textContent = unavailable ? "Resultatfilen är inte längre tillgänglig" : "Resultatfilen kunde inte hämtas";
+        intro.textContent = unavailable ? resultUnavailableMessage :
+            "Den här nedladdningen misslyckades. Stäng rutan och försök ladda ner samma resultat igen.";
     } else if (outcome === "failed") {
         title.textContent = "Granskningen misslyckades";
         intro.textContent = typeof message === "string" && message ? message : "Ingen resultatfil kunde levereras.";

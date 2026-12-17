@@ -294,16 +294,22 @@ Sister-service references: [model/key preflight (16 Dec)](https://github.com/sli
   mtime determines expiry even without in-memory job state. Enforce expiry
   on status and download, and keep pending/orphan artifacts on one-hour
   fallback. Companions follow the authoritative DOCX's deadline.
-- [ ] **13B – Local gate.** Full pytest and a practical local download
-  followed by a second GET for the same job; check identical bytes, unchanged
-  timestamp and no new review. Verify cleanup and expiry through isolated
-  clock/file-age tests, not by modifying live data. Commit/push on the same
-  branch; the manual GUI retry button is still scheduled for 13C.
-- [ ] **13C – Manual download/retry GUI.** Replace Starta after a completed
+- [x] **13B – Local gate.** Maintainer reported all checks green after full
+  pytest and the requested practical download/re-download check; pushed
+  at `6dc390a` on `feature/repeat-downloads`. Exact Windows test counts
+  were not provided. Not merged to dev.
+- [x] **13C – Manual download/retry GUI (prepared).** Replace Starta after a completed
   review with Ladda ner igen or Försök ladda ner igen; reuse the current job
   ID/outcome/filename in page memory only. Prevent concurrent attempts,
   preserve partial-result warnings, give an honest expiry/unavailable message;
-  no new upload/model call. Regression and practical GUI tests.
+  no new upload/model call. An authoritative unavailable 404 disables
+  the retry button; a transient delivery failure permits retry.
+- [ ] **13C – Local gate.** Run full pytest and Node GUI regression if Node
+  is available. Verify the initial automatic download, repeated download
+  button and identical result in Word, locked settings and no new review.
+  Verify partial and transient failure/unavailable states with isolated
+  mock tests (or synthetic local data), not real OpenAI failures.
+  Commit/push on the existing branch before 13D.
 - [ ] **13D – Verification and release 1.2.5.** Full local regression,
   practical GUI and Word checks, documentation and VERSION. Merge to dev,
   verify Linux runner/deployment, health/version and download behavior before
