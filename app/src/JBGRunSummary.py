@@ -5,10 +5,15 @@ RunSummary är datakällan för diagnostikfilen <fil>_run_summary.json och,
 i en senare fas, för avsnittet "Om klarspråkningen" i resultatdokumentet.
 """
 
+from __future__ import annotations
+
 import json
 from dataclasses import dataclass, field, asdict
 from datetime import datetime, timezone
-from typing import Any, Optional
+from typing import Any, Optional, TYPE_CHECKING
+
+if TYPE_CHECKING:
+    from app.src.JBGReviewFailures import ReviewFailure
 
 
 @dataclass
@@ -42,6 +47,9 @@ class RunSummary:
     finished_at: Optional[str] = None
     succeeded: bool = False
     error: Optional[str] = None
+    error_code: Optional[str] = None
+    failure: Optional[dict[str, Any]] = None
+    local_failures: list[dict[str, Any]] = field(default_factory=list)
 
     local_suggestions: SuggestionCounts = field(default_factory=SuggestionCounts)
     usage: dict[str, Any] = field(default_factory=dict)
@@ -63,10 +71,12 @@ class RunSummary:
     quality_guards: Optional[dict[str, Any]] = None
     independent_corrections: Optional[dict[str, Any]] = None
 
-    def finish(self, succeeded: bool, error: Optional[str] = None) -> None:
+    def finish(self, succeeded: bool, failure: ReviewFailure | None = None) -> None:
         self.finished_at = _now()
         self.succeeded = succeeded
-        self.error = error
+        self.error = failure.message if failure else None
+        self.error_code = failure.code if failure else None
+        self.failure = failure.to_dict() if failure else None
 
     def to_dict(self) -> dict:
         return asdict(self)

@@ -14,6 +14,8 @@ from concurrent.futures import ThreadPoolExecutor, as_completed
 
 try:
     from app.src.JBGModelClient import create_openai_client, max_parallel_model_calls
+    from app.src.JBGReviewFailures import (ReviewFailed, ReviewFailure, as_review_failure,
+                                               model_credentials_failure, response_text)
     from app.src.JBGDataRetention import loggable_text
     from app.src.JBGModelAssessment import ModelAssessment, parse_assessment, assessment_prompt
     from app.src.JBGQualityGuards import QualityGuards
@@ -21,6 +23,8 @@ try:
     from app.src.JBGTextAnchors import locate_span, unique_exact_span, unique_normalized_span
 except ModuleNotFoundError:
     from JBGModelClient import create_openai_client, max_parallel_model_calls
+    from JBGReviewFailures import (ReviewFailed, ReviewFailure, as_review_failure,
+                                               model_credentials_failure, response_text)
     from JBGDataRetention import loggable_text
     from JBGModelAssessment import ModelAssessment, parse_assessment, assessment_prompt
     from JBGQualityGuards import QualityGuards
@@ -333,6 +337,7 @@ class JBGLangImprovSuggestorAI:
 
         self.validated_suggestions: list[SuggestedChange] = []
         self.filtered_review: list[FilteredSuggestion] = []
+        self.review_failures: list[ReviewFailure] = []
 
         self.quality_filter = quality_filter or SuggestionQualityFilter(logger=self.logger)
 
@@ -345,10 +350,8 @@ class JBGLangImprovSuggestorAI:
         if self.progress_callback is not None:
             try:
                 self.progress_callback(message)
-            except Exception as ex:
-                self.logger.warning(
-                    f"Progress callback failed in JBGLangImprovSuggestorAI: {ex}"
-                )
+            except Exception:
+                self.logger.warning("Progress callback failed in JBGLangImprovSuggestorAI")
 
     def load_structure(self, filepath):
         self.file_path = filepath
@@ -389,8 +392,8 @@ class JBGLangImprovSuggestorAI:
             with open(output_path, "w", encoding="utf-8") as f:
                 json.dump(payload, f, indent=2, ensure_ascii=False)
             return output_path
-        except Exception as e:
-            self.logger.error(f"Error saving suggestions JSON: {str(e)}")
+        except Exception:
+            self.logger.error("Error saving suggestions JSON")
             return None
 
     def save_filter_report(self, output_path=None):
@@ -417,11 +420,32 @@ class JBGLangImprovSuggestorAI:
 
         return output_path
 
+    def _create_review_client(self):
+        failure = model_credentials_failure(self.api_key, self.model, "local")
+        if failure is not None:
+            self.review_failures.append(failure)
+            failure.log(self.logger)
+            raise ReviewFailed(failure)
+        try:
+            return create_openai_client(self.api_key)
+        except Exception as exc:
+            failure = as_review_failure(exc, "local", "client")
+            self.review_failures.append(failure)
+            failure.log(self.logger)
+            raise ReviewFailed(failure) from None
+
+    def _reset_review(self):
+        self.review_failures = []
+        self.json_suggestions = None
+        self.validated_suggestions = []
+        self.filtered_review = []
+
     def suggest_changes(self):
         self._ensure_structure_loaded()
-        self.logger.info(f"The used prompt policy:\n{str(self.policy_prompt)}\n")
+        self._reset_review()
+        self.logger.info("Prompt policy loaded (content omitted)")
 
-        client = create_openai_client(self.api_key)
+        client = self._create_review_client()
         messages = [
             {"role": "system", "content": self.policy_prompt},
             {
@@ -432,6 +456,12 @@ class JBGLangImprovSuggestorAI:
 
         try:
             raw_text = self._call_model(client, messages)
+        except Exception as exc:
+            failure = as_review_failure(exc, "local", "request", 1)
+            self.review_failures.append(failure)
+            failure.log(self.logger)
+            raise ReviewFailed(failure) from None
+        try:
             parsed = self._parse_model_response(raw_text)
             validated = self._postprocess_suggestions(parsed)
 
@@ -441,18 +471,18 @@ class JBGLangImprovSuggestorAI:
             self.validated_suggestions = accepted
             self.filtered_review = reviewed
 
-        except Exception as e:
-            self.logger.error(f"Error during OpenAI suggestion generation: {e}")
-            self.json_suggestions = None
-            self.validated_suggestions = []
-            self.filtered_review = []
+        except Exception as exc:
+            failure = as_review_failure(exc, "local", "response", 1)
+            self.review_failures.append(failure)
+            failure.log(self.logger)
+            raise ReviewFailed(failure) from None
 
     def suggest_changes_token_aware_batching(self, max_tokens_per_call=MAX_TOKEN_PER_CALL):
         self._ensure_structure_loaded()
+        self._reset_review()
         self._report("Promptpolicyn laddad. Förbereder API-anrop...")
-        self.logger.info(f"The used prompt policy:\n{str(self.policy_prompt)}\n")
 
-        client = create_openai_client(self.api_key)
+        client = self._create_review_client()
         system_msg = {"role": "system", "content": self.policy_prompt}
         structure = self.json_structured_document
 
@@ -487,10 +517,11 @@ class JBGLangImprovSuggestorAI:
                 validated = self._postprocess_suggestions(parsed)
                 all_raw_suggestions.extend(parsed)
                 all_validated.extend(validated)
-            except Exception as e:
-                msg = f"Fel i svaret från API-anrop {i} av {num_chunks}: {e}"
-                self.logger.error(msg)
-                self._report(msg)
+            except Exception as exc:
+                failure = as_review_failure(exc, "local", "response", i)
+                self.review_failures.append(failure)
+                failure.log(self.logger)
+                self._report(f"Fel i svaret från API-anrop {i} av {num_chunks}: {failure.message}")
 
         self.json_suggestions = self._deduplicate_raw_suggestions(all_raw_suggestions)
         all_validated = self._deduplicate_validated_suggestions(all_validated)
@@ -499,7 +530,13 @@ class JBGLangImprovSuggestorAI:
         self.validated_suggestions = accepted
         self.filtered_review = reviewed
 
-        self._report("Alla AI-förslag är genererade, validerade och filtrerade.")
+        # Keep independent successes for diagnostics. A job must handle the
+        # recorded failures explicitly, not infer completion from an empty list.
+        self.review_failures.sort(key=lambda failure: failure.part or 0)
+        if self.review_failures:
+            self._report(f"Den lokala granskningen har {len(self.review_failures)} misslyckade delar.")
+        else:
+            self._report("Alla AI-förslag är genererade, validerade och filtrerade.")
 
     def _filter_with_quality_guards(self, validated, *, recover=True):
         # Existing schema, span and safety checks retain precedence. Only
@@ -615,10 +652,11 @@ class JBGLangImprovSuggestorAI:
                 finished += 1
                 try:
                     results[index] = future.result()
-                except Exception as e:
-                    msg = f"Fel i API-anrop {index + 1} av {num_chunks}: {e}"
-                    self.logger.error(msg)
-                    self._report(msg)
+                except Exception as exc:
+                    failure = as_review_failure(exc, "local", "request", index + 1)
+                    self.review_failures.append(failure)
+                    failure.log(self.logger)
+                    self._report(f"Fel i API-anrop {index + 1} av {num_chunks}: {failure.message}")
                 self._report(f"Klar med {finished} av {num_chunks} anrop.")
         return results
 
@@ -637,10 +675,10 @@ class JBGLangImprovSuggestorAI:
                 messages=messages,
                 temperature=self.temperature,
             )
-        except Exception:
+        except Exception as exc:
             if self.usage_tracker is not None:
                 self.usage_tracker.record_failure(self.usage_phase, self.model)
-            raise
+            raise ReviewFailed(as_review_failure(exc, "local", "request")) from None
 
         usage = getattr(response, "usage", None)
         if self.usage_tracker is not None:
@@ -649,7 +687,7 @@ class JBGLangImprovSuggestorAI:
                 f"Token usage ({self.usage_phase}): prompt={rec.prompt_tokens}, "
                 f"completion={rec.completion_tokens}, reasoning={rec.reasoning_tokens}"
             )
-        return response.choices[0].message.content or "[]"
+        return response_text(response, "local")
 
     @staticmethod
     def _compact_element(element: dict) -> dict:
@@ -753,8 +791,9 @@ class JBGLangImprovSuggestorAI:
         for idx, item in enumerate(suggestions):
             try:
                 suggested = self._validate_single_suggestion(item, structure_type=structure_type)
-            except ValueError as ex:
-                self.logger.warning(f"Rejected suggestion at index {idx}: {ex}")
+            except ValueError:
+                # Validation errors can contain arbitrary model-supplied values.
+                self.logger.warning("Rejected suggestion at index %s: invalid schema or anchor", idx)
                 continue
 
             if suggested.match_status == "rejected":
@@ -1830,9 +1869,7 @@ class JBGLangImprovSuggestorAI:
 
     def _safe_preview(self, item: dict[str, Any], max_len: int = 180) -> str:
         text = json.dumps(item, ensure_ascii=False)
-        if len(text) <= max_len:
-            return text
-        return text[:max_len] + "..."
+        return loggable_text(text if len(text) <= max_len else text[:max_len] + "...")
 
 
 def main():
@@ -1852,8 +1889,8 @@ def main():
         temperature = float(sys.argv[4])
         policy_path = sys.argv[5]
         custom_path = sys.argv[6] if num_args > 6 else None
-    except Exception as ex:
-        print(f"Error on input arguments: {str(ex)}")
+    except Exception:
+        print("Error on input arguments")
         sys.exit(1)
 
     with open(policy_path, encoding="utf-8") as f:
@@ -1882,7 +1919,13 @@ def main():
         allow_normalized_matches=True,
     )
     ai.load_structure(filepath)
-    ai.suggest_changes_token_aware_batching()
+    try:
+        ai.suggest_changes_token_aware_batching()
+        if ai.review_failures:
+            raise ReviewFailed(ai.review_failures[0])
+    except Exception as exc:
+        as_review_failure(exc, "local", "pipeline").log(logger)
+        sys.exit(1)
     suggestions_path = ai.save_as_json()
     report_path = ai.save_filter_report()
 

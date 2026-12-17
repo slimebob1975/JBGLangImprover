@@ -110,6 +110,7 @@ def test_local_suggestor_receives_profile_and_reports_usage(tmp_path, level, suc
     with patch('app.src.JBGLanguageImprover.JBGLangImprovSuggestorAI') as mock:
         ai = mock.return_value
         ai.json_suggestions = ai.filtered_review = ai.validated_suggestions = []
+        ai.review_failures = []
         def simulate():
             if success:
                 improver.usage_tracker.record('local', 'test', None)

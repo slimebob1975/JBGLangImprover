@@ -22,6 +22,7 @@ from app.src.JBGLanguageImprover import JBGLanguageImprover
 from app.src.JBGDataRetention import delete_files, keep_debug_data, run_file_paths
 from app.src.JBGBuildInfo import get_build_info
 from app.src.JBGOpenAIPreflight import FAILURES, check_openai_model, validate_model_settings
+from app.src.JBGReviewFailures import (FAILURES as REVIEW_FAILURES, ReviewFailure, ReviewFailed, as_review_failure)
 from app.src.JBGEditLevel import MIN_LEVEL, MAX_LEVEL, edit_level_config, get_edit_profile
 import uuid
 
@@ -328,21 +329,25 @@ async def upload_file(
     output_path = os.path.join(RESULTS_DIR, f"{job_id}.result.docx")
     log_path = os.path.join(LOG_DIR, f"{job_id}.log")
 
-     # Register job with initial status
+    # Do not publish a job until persistence and logger setup have succeeded.
+    # A rejected upload may be retried only when no background job was started.
+    try:
+        with open(input_path, "wb") as f:
+            shutil.copyfileobj(file.file, f)
+        logger = setup_run_logger(log_path)
+        run_cleanup(logger)
+    except Exception:
+        delete_files([input_path], cleanup_logger)
+        return reject_upload("upload_unavailable")
+
     jobs_lang[job_id] = {
         "status": "✅ Fil uppladdad.",
         "done": False,
         "error": None,
+        "error_code": None,
         "created_at": time.time(),
     }
 
-    # Save uploaded file
-    with open(input_path, "wb") as f:
-        shutil.copyfileobj(file.file, f)
-
-    # Setup logger and cleanup old files
-    logger = setup_run_logger(log_path)
-    run_cleanup(logger)
     logger.info(f"📥 Received file: {file.filename}")
     logger.info(f"Saving to: {input_path}")
     logger.info(f"🌡️ Temperature: {temperature}")
@@ -383,7 +388,12 @@ async def upload_file(
                 edit_level=edit_level,
             )
             result = improver.run()
-            shutil.move(result, output_path)
+            try:
+                shutil.move(result, output_path)
+            except Exception:
+                failure = ReviewFailure("result_write_failed", "job", "result")
+                improver.mark_delivery_failure(failure)
+                raise ReviewFailed(failure) from None
 
             job = jobs_lang.get(job_id)
             if job is not None:
@@ -392,19 +402,25 @@ async def upload_file(
                     job["status"] = "✅ Språkgranskning klar."
                 job["error"] = None
 
-        except Exception as e:
-            logger.error(f"Language improvement error for job {job_id}: {e}")
-            job = jobs_lang.setdefault(job_id, {})
-            job["done"] = True
-            job["error"] = str(e)
-            job["status"] = "Ett fel uppstod vid språkgranskningen."
+        except Exception as exc:
+            failure = as_review_failure(exc, "job", "pipeline")
+            failure.log(logger)
+            # Never serve a partial/stale result for a known failed job.
+            delete_files([output_path], logger)
+            job = jobs_lang.setdefault(job_id, {"created_at": time.time()})
+            job.update(done=True, error=failure.message, error_code=failure.code,
+                       status=failure.message)
         finally:
             # Uppladdningen och diagnostikfilerna (strukturfilen innehåller hela
             # dokumentets text) tas bort direkt, om de inte ska sparas för felsökning.
             if keep_debug_data():
                 logger.info("🔍 JBG_KEEP_DEBUG_DATA is set: upload and diagnostic files are kept")
             else:
-                deleted = delete_files(run_file_paths(input_path), logger)
+                # Also remove a partially rendered file left beside the upload
+                # if saving or moving the result failed.
+                suffix = "_tracked_changes" if docx_mode == "tracked" else "_simple_markup"
+                rendered_path = os.path.splitext(input_path)[0] + suffix + ".docx"
+                deleted = delete_files(run_file_paths(input_path) + [rendered_path], logger)
                 logger.info(f"🧹 Deleted {deleted} run files (upload and diagnostics)")
 
     background_tasks.add_task(run_language_improvement)
@@ -414,6 +430,18 @@ async def upload_file(
     "original_filename": file.filename
 })
 
+def failed_status(code):
+    # Reconstruct the public response from the application-owned catalogue
+    # rather than returning arbitrary strings from the in-memory job.
+    if not isinstance(code, str) or code not in REVIEW_FAILURES:
+        code = "review_failed"
+    message = REVIEW_FAILURES[code][1]
+    return JSONResponse(
+        {"done": True, "status": message, "error": message, "error_code": code},
+        status_code=500,
+    )
+
+
 @app.get("/status/{job_id}")
 def check_status(job_id: str):
     output_path = os.path.join(RESULTS_DIR, f"{job_id}.result.docx")
@@ -422,15 +450,8 @@ def check_status(job_id: str):
     # If we know about the job, use that as source of truth
     if job is not None:
         # Error recorded
-        if job.get("error"):
-            return JSONResponse(
-                {
-                    "done": True,
-                    "status": job.get("status") or "Ett fel uppstod vid språkgranskningen.",
-                    "error": job["error"],
-                },
-                status_code=500,
-            )
+        if job.get("error") or job.get("error_code"):
+            return failed_status(job.get("error_code"))
 
         # Not done yet
         if not job.get("done"):
@@ -444,14 +465,7 @@ def check_status(job_id: str):
 
         # Done according to job state → we expect file to exist
         if not os.path.exists(output_path):
-            return JSONResponse(
-                {
-                    "done": True,
-                    "status": "Jobbet är markerat som klart men resultatfilen saknas.",
-                    "error": "Result file missing",
-                },
-                status_code=500,
-            )
+            return failed_status("result_file_missing")
 
         return {
             "done": True,
@@ -478,8 +492,13 @@ def check_status(job_id: str):
 
 @app.get("/download/{job_id}")
 def download_result(job_id: str):
+    job = jobs_lang.get(job_id)
+    if job is not None and (job.get("error") or job.get("error_code")):
+        return failed_status(job.get("error_code"))
     output_path = os.path.join(RESULTS_DIR, f"{job_id}.result.docx")
     if not os.path.exists(output_path):
+        if job is not None and job.get("done"):
+            return failed_status("result_file_missing")
         return {"error": "Result not found yet"}
     # Resultatet tas bort när det har skickats; en timme är reservgränsen för
     # resultat som aldrig hämtas (se run_cleanup).

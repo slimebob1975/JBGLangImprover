@@ -87,7 +87,7 @@ proposals. Distinguish the success of the requested review from successful
 technical rendering of a document, while keeping the local/global pipelines
 and document-integrity checks unchanged.
 
-- [ ] **10A – Safe upload preflight.** Validate file/request settings and check the API key and selected model at upload before
+- [x] **10A – Safe upload preflight** (`4344324`, maintainer tested and pushed). Validate file/request settings and check the API key and selected model at upload before
   persisting the upload in the service runtime directories or creating a job. Use a short,
   bounded metadata-only check, no inference, no document or prompt text sent during preflight,
   and no retry loop. Explain that a successful metadata check does not guarantee inference
@@ -100,6 +100,14 @@ and document-integrity checks unchanged.
   request/document data to the browser or ordinary logs/diagnostics; apply the same safe error
   contract across status, upload, run summaries and reports. Retain safe technical context
   such as phase, error class/code and counts.
+  Implemented in 10B: shared fixed-code catalogue (10A upload contract
+  unchanged), structured local/global failures, sanitized progress, status,
+  reports and error logs, and invalid/empty/refused/truncated response
+  detection. Until 10C implements honest partial outcomes, a local
+  failure blocks result publication; independently accepted proposals
+  remain in the explicitly retained diagnostics. Optional global failures
+  still allow a valid local result. Result-write or publication failures
+  are failed jobs. Maintainer pytest verification remains pending.
 - [ ] **10C – Honest review completion and scheduling.** Adapt permanent-error handling to the parallel local chunks and optional global review.
   Stop scheduling unnecessary work after authentication, model-access or quota failures and
   avoid repeatedly retrying permanent failures; explicitly handle already in-flight requests.

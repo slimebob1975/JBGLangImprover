@@ -24,9 +24,13 @@ import openai
 
 try:
     from app.src.JBGModelClient import create_openai_client
+    from app.src.JBGReviewFailures import (ReviewFailed, ReviewFailure, as_review_failure,
+                                               model_credentials_failure, response_text)
     from app.src.JBGReadabilityMetrics import is_caption, is_section_heading
 except ModuleNotFoundError:
     from JBGModelClient import create_openai_client
+    from JBGReviewFailures import (ReviewFailed, ReviewFailure, as_review_failure,
+                                               model_credentials_failure, response_text)
     from JBGReadabilityMetrics import is_caption, is_section_heading
 
 
@@ -128,7 +132,12 @@ class GlobalReviewResult:
     raw_count: int = 0
     findings: list[GlobalFinding] = field(default_factory=list)
     rejected: list[RejectedFinding] = field(default_factory=list)
-    errors: list[str] = field(default_factory=list)
+    failures: list[ReviewFailure] = field(default_factory=list)
+
+    @property
+    def errors(self) -> list[str]:
+        # Keep the existing summary key for readers (including the About section).
+        return [failure.message for failure in self.failures]
 
     def by_category(self) -> dict[str, int]:
         counts: dict[str, int] = {}
@@ -143,7 +152,8 @@ class GlobalReviewResult:
             "accepted": len(self.findings),
             "rejected": len(self.rejected),
             "by_category": self.by_category(),
-            "errors": list(self.errors),
+            "errors": self.errors,
+            "failures": [failure.to_dict() for failure in self.failures],
         }
 
     def to_dict(self) -> dict:
@@ -276,7 +286,16 @@ class JBGGlobalAnalyzerAI:
                 "repetitions across parts may be missed"
             )
 
-        client = create_openai_client(self.api_key)
+        failure = model_credentials_failure(self.api_key, self.model, "global")
+        if failure is None:
+            try:
+                client = create_openai_client(self.api_key)
+            except Exception as exc:
+                failure = as_review_failure(exc, "global", "client")
+        if failure is not None:
+            failure.log(self.logger)
+            result.failures.append(failure)
+            return result
         raw_findings: list[tuple[int, Any]] = []
         for index, part in enumerate(parts, start=1):
             # Orkestreraren rapporterar redan starten; här bara delar.
@@ -284,12 +303,18 @@ class JBGGlobalAnalyzerAI:
                 self._report(f"Granskar dokumentet som helhet (del {index} av {len(parts)})...")
             try:
                 raw_text = self._call_model(client, part)
+            except Exception as exc:
+                failure = as_review_failure(exc, "global", "request", index)
+                failure.log(self.logger)
+                result.failures.append(failure)
+                continue
+            try:
                 items = self.parse_response(raw_text)
                 raw_findings.extend((index, item) for item in items)
-            except Exception as ex:
-                message = f"Global review part {index} failed: {ex}"
-                self.logger.error(message)
-                result.errors.append(message)
+            except Exception as exc:
+                failure = as_review_failure(exc, "global", "response", index)
+                failure.log(self.logger)
+                result.failures.append(failure)
 
         result.raw_count = len(raw_findings)
         self.validate(structure, raw_findings, result)
@@ -313,16 +338,16 @@ class JBGGlobalAnalyzerAI:
             response = client.chat.completions.create(
                 model=self.model, messages=messages, temperature=self.temperature,
             )
-        except Exception:
+        except Exception as exc:
             if self.usage_tracker is not None:
                 self.usage_tracker.record_failure("global", self.model)
-            raise
+            raise ReviewFailed(as_review_failure(exc, "global", "request")) from None
         if self.usage_tracker is not None:
             rec = self.usage_tracker.record("global", self.model, getattr(response, "usage", None))
             self.logger.info(
                 f"Token usage (global): prompt={rec.prompt_tokens}, completion={rec.completion_tokens}"
             )
-        return response.choices[0].message.content or ""
+        return response_text(response, "global")
 
     @staticmethod
     def parse_response(raw_text: str) -> list:
@@ -331,7 +356,7 @@ class JBGGlobalAnalyzerAI:
             text = re.sub(r"^```(?:json)?", "", text).strip()
             text = re.sub(r"```$", "", text).strip()
         if not text:
-            return []
+            raise ValueError("Global review response was empty")
         try:
             parsed = json.loads(text)
         except json.JSONDecodeError:
@@ -341,7 +366,7 @@ class JBGGlobalAnalyzerAI:
                 raise ValueError("Global review response was not JSON")
             parsed = json.loads(match.group(1))
         if isinstance(parsed, dict):
-            parsed = parsed.get("findings", [])
+            parsed = parsed.get("findings")
         if not isinstance(parsed, list):
             raise ValueError("Global review response must contain a list of findings")
         return parsed
@@ -564,5 +589,5 @@ class JBGGlobalAnalyzerAI:
         if self.progress_callback is not None:
             try:
                 self.progress_callback(message)
-            except Exception as ex:
-                self.logger.warning(f"Progress callback failed in global analyzer: {ex}")
+            except Exception:
+                self.logger.warning("Progress callback failed in global analyzer")

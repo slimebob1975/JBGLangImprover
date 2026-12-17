@@ -50,6 +50,6 @@ def delete_files(paths: Iterable[str], logger) -> int:
             if os.path.isfile(path):
                 os.remove(path)
                 deleted += 1
-        except OSError as ex:
-            logger.warning(f"Could not delete {os.path.basename(path)}: {ex}")
+        except OSError:
+            logger.warning("Could not delete a run file")
     return deleted

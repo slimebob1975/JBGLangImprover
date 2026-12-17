@@ -5,45 +5,23 @@ import re
 
 import openai
 
+from app.src.JBGReviewFailures import FAILURES as _FAILURES, classify_openai_failure as _classify_openai_failure
+
 PREFLIGHT_TIMEOUT_SECONDS = 10
 
-# Stable application-owned codes. Never expose the upstream error body,
-# model response, user-supplied values, credentials or exception text.
-FAILURES = {
-    "openai_key_missing": (400, "Ange en OpenAI API-nyckel."),
-    "openai_model_missing": (400, "Välj en språkmodell."),
-    "openai_key_rejected": (400, "OpenAI godkände inte API-nyckeln. Kontrollera nyckeln."),
-    "openai_model_unavailable": (400, "OpenAI gav inte åtkomst till vald modell eller modellinformationen. Kontrollera nyckelns behörighet eller välj en annan modell."),
-    "openai_quota": (429, "OpenAI-kontots tillgängliga kvot är förbrukad. Kontrollera fakturering och budget."),
-    "openai_rate_limit": (429, "OpenAI begränsar antalet anrop just nu. Försök igen om en stund."),
-    "openai_connection": (503, "Kunde inte nå OpenAI i tid. Försök igen om en stund."),
-    "openai_unavailable": (503, "OpenAI är tillfälligt otillgängligt. Försök igen om en stund."),
-    "openai_check_failed": (503, "Kunde inte kontrollera API-nyckeln och modellen. Kontrollera inställningarna och försök igen."),
-    "upload_file_invalid": (400, "Välj en giltig Word-fil (.docx)."),
-    "upload_settings_invalid": (400, "Kontrollera inställningarna för granskningen."),
-    "upload_form_invalid": (422, "Kontrollera filen och inställningarna för granskningen."),
-    "upload_prompt_invalid": (400, "Instruktionen innehåller otillåtna markörer. Kontrollera instruktionen."),
-    "upload_unavailable": (503, "Tjänsten kan inte förbereda språkgranskningen just nu. Försök igen senare."),
-}
-
+# Keep the preflight-only codes stable: the browser unlocks the form only for
+# these confirmed no-job responses, not for failures during a running job.
+FAILURES = {code: _FAILURES[code] for code in (
+    "openai_key_missing", "openai_model_missing", "openai_key_rejected",
+    "openai_model_unavailable", "openai_quota", "openai_rate_limit",
+    "openai_connection", "openai_unavailable", "openai_check_failed",
+    "upload_file_invalid", "upload_settings_invalid", "upload_form_invalid",
+    "upload_prompt_invalid", "upload_unavailable",
+)}
 
 def classify_openai_failure(exc: Exception) -> str:
-    """Map SDK failures to a fixed code; do not inspect arbitrary error text."""
-    if isinstance(exc, (TimeoutError, openai.APIConnectionError)):
-        return "openai_connection"
-    if isinstance(exc, openai.APIStatusError):
-        status = exc.status_code
-        if status == 401:
-            return "openai_key_rejected"
-        if status in (403, 404):
-            return "openai_model_unavailable"
-        if status == 429:
-            return "openai_quota" if exc.code == "insufficient_quota" else "openai_rate_limit"
-        if status == 408:
-            return "openai_connection"
-        if 500 <= status <= 599:
-            return "openai_unavailable"
-    return "openai_check_failed"
+    # Preserve the 10A upload contract, including unknown/rejected requests.
+    return _classify_openai_failure(exc, preflight=True)
 
 
 def validate_model_settings(api_key: str, model: str) -> str | None:

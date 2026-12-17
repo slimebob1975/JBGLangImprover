@@ -60,8 +60,43 @@ remaining quota, model suitability or later request success. A restricted
 key with no permission to read model metadata can be rejected even
 when inference would be allowed. The application does not send arbitrary
 upstream exception text or submitted inputs in preflight errors; response
-details use stable application-owned codes and messages. Failures during
-the actual review and result handling are a separate part of patch 10.
+details use stable application-owned codes and messages.
+
+### Model failures during a review (patch 10B)
+
+The same application-owned catalogue is used during local and optional
+global model calls. Authentication, model access, quota exhaustion,
+temporary rate limits, connection/timeout, service errors, other rejected
+requests and invalid model responses are distinguished without returning
+the upstream error body, raw exception text or custom prompt in the
+application's error logs or status. A failed job returns HTTP 500 from
+`/status/{job_id}`, with `done: true`, a fixed Swedish `status` and
+`error` message, and a stable `error_code`. A known failed job cannot
+serve a result via the download endpoint. A file that cannot be saved or
+published is a failed job, not a successful review.
+
+The diagnostic run summary records `error_code`, structured `failure`
+and `local_failures` (phase, stage, part and code/message), as well as
+`global_findings.failures` for the optional global review. The previous
+`error` and global `errors` keys remain safe message strings. Token usage
+continues to count API requests including failed requests; a received but
+invalid response may still incur usage. A valid JSON empty proposal list
+is not an error, whereas a missing, refused, truncated or invalid response
+is a failure. The success of individual proposals and the document-integrity
+guards are unchanged.
+
+**Interim release boundary:** any failed local part prevents publication
+of a normal result until patch 10C introduces explicit partial review
+outcomes. Independent accepted proposals are retained in diagnostics when
+debug retention is intentionally enabled. A failed optional global review
+does not discard a successful local review; the global report records
+the failure. Full scheduling/retry changes and visible partial-outcome
+presentation remain for 10C–10D. This patch does not change the current
+SDK retry count or concurrency. Diagnostic retention remains opt-in for
+the uploaded document and content-bearing JSON files; the failure contract
+never includes raw upstream payloads even in debug mode. Third-party SDK
+debug logging, if explicitly enabled outside the application, is not
+covered by this application-owned logging contract.
 
 ---
 

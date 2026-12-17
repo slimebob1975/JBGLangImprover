@@ -457,3 +457,58 @@ do not infer it from deployment success. No production promotion.
   Node syntax check and a local simulated-DOM exercise of known/unknown
   rejection and second submission passed; no Node dependency is added.
   VERSION remains 1.2.2 until the release patch; no workflow changes.
+
+
+## Patch 10B – safe runtime failure contract
+
+- Patch 10A was tested and pushed by the maintainer; HEAD of the feature
+  branch is 4344324edba7ccc5904ee5a886c3ba761a03cc32. The 10B working
+  baseline was verified against all 115 tracked blob hashes for this commit.
+- JBGReviewFailures defines the application-owned Swedish message/code
+  catalogue and a validated failure object: phase (local/global/job),
+  stage (client/request/response/pipeline/result), 1-based part if known,
+  code and fixed message. Only SDK exception type, HTTP status and
+  insufficient_quota code are consulted. Keep 10A's upload status/code
+  set and 10-second metadata-only request unchanged. Local missing
+  credentials fail before client creation even outside the web upload.
+- Both local call paths and the global analyzer sanitize client/request
+  and response failures; never log raw exception text or custom prompt.
+  Empty/refused/truncated or invalid model replies cannot masquerade as
+  a valid empty JSON list. Preserve regular validation and filtering of
+  individual proposals and existing diagnostic opt-in. A successful
+  HTTP response with invalid model output can still incur token usage.
+- The run summary adds structured local failures and terminal failure
+  code/object; global summary keeps the errors list of fixed messages and
+  adds structured failures. Terminal review errors propagate as a
+  safe ReviewFailed exception, not the upstream exception. Job status
+  retains its existing string error key and adds error_code; failed
+  status/download use HTTP 500, regardless of upstream status. The
+  response is reconstructed from the catalogue even for legacy in-memory
+  errors. A failed local review cannot yield a normal result. Partial
+  successes stay available in explicitly retained diagnostics but are
+  not published until 10C defines an explicit partial outcome. Optional
+  global failures still preserve a successful local result; 10D will
+  ensure the user-visible completeness and reasons are explicit.
+- Safe handling of upload persistence failures (no job created), DOCX
+  save and publication failures, and known failed-job downloads. Remove
+  partial output beside the upload under normal retention. A successful
+  render followed by a failed move changes the run summary to failed.
+  The existing storage and retry policy, job scheduling, Word text
+  anchors, quality guards, ordinary successful render path and Azure
+  workflows are otherwise unchanged. The application-owned contract
+  does not control SDK debug logging configured outside the app.
+- Tests use model mocks and the runtime isolation guards. Cover the
+  full classifier, missing credentials/client construction, partial local
+  results, zero vs malformed/refused/truncated responses, safe global
+  failures, successful local result despite global error, HTTP failure
+  after successful preflight, safe status/summary/logs, stale download,
+  upload and result-persistence failures. Preserve existing replay and
+  document integrity tests. VERSION remains 1.2.2.
+- Local checks: 355 unittest cases passed with one expected
+  Windows-only skip; all 220 existing pytest-style function cases in
+  the six parameterized modules also passed when invoked directly
+  with their test fixtures. The offline OpenAI substitute implements
+  only the mocked client/exception interfaces. The real SDK, native
+  PowerShell execution and the full pytest suite in the maintainer's
+  environment still require verification. No real API call or
+  deployment was performed.
