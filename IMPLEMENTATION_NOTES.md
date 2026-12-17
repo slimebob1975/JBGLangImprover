@@ -973,3 +973,98 @@ missing attachment, lost note, renumbering or broken accept/reject is
 a blocker to release. Use the existing service with a non-sensitive
 document as well; the synthetic probes use frozen suggestions and
 do not call a model. Full Word and dev verification remain release gates.
+
+
+## Patch 11C – release 1.2.4
+
+### Scope and evidence available at preparation (2026-12-17)
+
+11B was approved by the maintainer ("Ser bra ut. VI kan committa och
+pusha.") and committed/pushed as `155fd3f44975f241c387f2e4332afa08721cfdf5`
+on `feature/footnote-motivation-comments`. The prepared local source tree
+matched the entire committed Git tree (`eeafa2d05229a99c334261ea0a159d507300acdd`,
+125 tracked files). It follows 11A (`3a6643da779dabf97ff57f1b554b25d049ad97a2`),
+whose runtime is unchanged from the corrected 1.2.3 base. The maintainer
+approved the reference-first approach and its structural paragraph fallback.
+The exact Windows pytest counts, Word version/build and detailed manual
+accept/reject, save/reopen and service observations were not supplied.
+Keep those verification details distinct from the maintainer's approval.
+
+11C changes BACKLOG.md, IMPLEMENTATION_NOTES.md, README.md and VERSION only
+(1.2.3 -> 1.2.4). No additional application, test, requirement, prompt,
+configuration or workflow changes. No production deployment is authorized.
+
+### Frozen comparison of 11A vs 11B
+
+The existing offline accepted-proposal replay helper ran each of four
+input pairs against both source trees, in word-level and span-level
+tracked mode, with motivations enabled and no model calls. The source
+DOCX and accepted-list SHA-256 digests matched within all eight comparisons.
+The numbers below are **per mode** and identical for both revisions:
+
+| Frozen input | Accepted | Planned | Planning skips | Applied | Rendering skips | New comments serialized |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Four synthetic footnote proposals on the earlier report | 4 | 4 | 0 | 4 | 0 | 0 |
+| Seven-proposal synthetic guard fixture | 7 | 6 | 1 | 2 | 4 | 2 |
+| Synthetic precise-reference probe | 3 | 3 | 0 | 3 | 0 | 3 |
+| Synthetic paragraph fallback / repeated-note probe | 4 | 4 | 0 | 4 | 0 | 4 |
+
+- All per-proposal planning/rendering diagnostic records (including rejection
+  reasons), word-level metrics and count accounting matched. The first
+  report replay deliberately uses the four earlier synthetic proposals
+  without motivations; it does not repeat the historical 55-proposal
+  accepted list or historical run U. The latter inputs were not available
+  for this comparison. The document and proposal files are not included
+  in the patch or release archive.
+- For each successful precise-reference replay, the two newly generated
+  footnote motivation comments moved from footnotes.xml to document.xml;
+  for the fallback/repeated-note replay, all three moved. The existing
+  user comment and the body motivation remained in the main story. Counts
+  are of serialized new comments, not measurements of Word UI visibility.
+- Canonicalized story XML (document, footnotes and any common header,
+  footer or endnote parts) was identical in all eight comparisons after
+  removing only the newly generated comment anchors and normalizing
+  insertion/deletion timestamps. This compares the revision wrappers,
+  IDs, content, other run/paragraph properties, note IDs and references;
+  it is not raw whole-package byte equality. The 11B tests separately
+  prove exact footnotes.xml byte preservation by comment attachment,
+  the correct precise or fallback anchor and safe skips/rollback.
+- The existing twelve frozen word-level cases also matched exactly
+  (status, fallback reason, revision counts/character counts, reference
+  locations and integrity invariants). This comparison can be repeated
+  without any private report or model access:
+
+```powershell
+$Comparison = Join-Path $env:TEMP ("JBG-frozen-11C-" + [guid]::NewGuid().ToString("N") + ".json")
+python -m scripts.frozen_wordlevel_compare --baseline-ref 3a6643da779dabf97ff57f1b554b25d049ad97a2 --output $Comparison
+```
+
+The release application script performs this comparison, checks that the
+12 baseline/candidate records are equal, and runs full pytest. This is
+additional to the normal mandatory CI suite, not a bypass of it. XML
+and frozen-input results are not a linguistic-quality score or proof
+of every Word version's behaviour. In particular unsupported or ambiguous
+comment hosts still omit the motivation while retaining the applied text
+edit; there is no fallback to invisible anchors, no change to safety
+checks, and no new support for comments in headers/footers/text boxes.
+
+### Release gates and outstanding verification
+
+- Before merging: full Windows pytest with skip reasons (two Linux shell
+  tests are expected skips there), optional Node GUI tests, the frozen
+  comparison above and the 11B Word protocol (04 and 05). Reuse observations
+  actually verified in 11B, and complete any missing ones: Word build,
+  all comment attachments/navigation (including multiple on one note),
+  existing comments, note numbering, no repair prompt, separate accept-all
+  and reject-all copies with save/reopen, and a representative local
+  service review with motivations enabled. Record observed results.
+- On dev: follow README's 1.2.4 acceptance checklist; record the exact
+  merged SHA, Actions run, test counts/skips, archive/digest checks, Azure
+  dev-slot deployment, /healthz, /config and practical GUI/Word review.
+  Since practical 1.2.3 dev acceptance was not separately recorded, verify
+  those failure-reporting and version checks too. If no footnote edit is
+  proposed by the model, distinguish that smoke test from the deterministic
+  probe results. Keep the feature branch until both technical and practical
+  acceptance are confirmed; promote to prod only by a separate decision.
+- The azure/login@v2 Node 20 runtime warning remains separate postponed
+  maintenance. Do not alter managed-identity authentication to resolve it.

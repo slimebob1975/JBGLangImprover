@@ -2,16 +2,17 @@
 
 ## Release status and next development cycles (priority order)
 
-Version 1.2.3 is prepared on
-`feature/model-preflight-and-failure-reporting` (patch 10E).
-The maintainer has verified 10A–D and 10D.1 locally, including normal
-GUI runs and the modal with simulated failures. Final 10E pytest,
-merge, dev workflow and deployed smoke-test verification are pending.
+Version 1.2.4 is prepared on `feature/footnote-motivation-comments`
+(patch 11C). The maintainer approved 11A and 11B; the latter is committed
+and pushed. The frozen comparisons confirm unchanged text-edit outcomes.
+Full 11C pytest, the detailed Word verification record, merge, dev
+workflow and deployed smoke test are release gates.
 
-The last technically verified dev deployment in this record is 1.2.2
-on 2026-12-16 (`82edddc`,
-[Actions run 49829050466](https://github.com/slimebob1975/JBGLangImprover/actions/runs/49829050466)).
-Its separate practical DOCX smoke test was not reported. The stability
+The last technically verified dev deployment in this record is 1.2.3
+on 2026-12-17 (`f83131a`,
+[Actions run 50024962460](https://github.com/slimebob1975/JBGLangImprover/actions/runs/50024962460)).
+Its separate practical DOCX smoke test was not reported; the corresponding
+acceptance checks are carried forward to 1.2.4. The stability
 and failure-reporting cycles were informed by comparison with the
 sister service JBGtranscription (Transkriberingshjälpen). Keep the two
 codebases, application identities, deployment settings and document
@@ -206,19 +207,33 @@ Sister-service references: [model/key preflight (16 Dec)](https://github.com/sli
   protected reference hosts skip the comment while retaining the applied text edit.
   Preserve source runs, existing comments, note numbering and revision semantics.
   No planner, tracked-change or simple-markup changes and no VERSION increment.
-- [ ] **11B – Local regression and Word gate.** Full pytest including the new
-  production anchor tests. Generate the probes again; open 04-production and
-  05-production-fallback-and-multiple-edits. Confirm navigation, two separate
-  motivations on the same note, retained existing comment, precise vs paragraph
-  highlights, no repair prompts, numbering and independent accept/reject and
-  save/reopen. Also exercise a representative non-sensitive document through the
-  service with motivations on. Record actual observations before claiming success.
-- [ ] **11C – Verification and release.** Frozen proposal comparison, full regression
-  suite and representative Word tests (including save/reopen and independent
-  acceptance/rejection). Do not reopen the resolved 8B text-anchor issue or relax
-  existing guards. Record how unsupported comment hosts are handled; don't silently
-  broaden this patch to headers/footers/text boxes. Prepare a release only after
-  practical Word and dev verification.
+- [x] **11B – Maintainer approval and commit.** After the local test and Word
+  instructions, the maintainer reported that the result looked good and approved
+  commit/push (`155fd3f`). Exact pytest counts/skip reasons, the Word build and
+  individual manual observations were not reported; record them at the release
+  gate rather than inferring them from the approval.
+- [x] **11C – Frozen proposal comparison and VERSION 1.2.4 (prepared).**
+  Identical 11A/11B inputs in both tracked modes: the four-proposal report replay,
+  seven-proposal synthetic guard replay and two synthetic footnote probes (three
+  and four proposals) retained every text-edit outcome. Five footnote motivations
+  per mode moved to the main document in the two new probes. Twelve frozen
+  word-level cases were also identical. No model calls, no weakened guards or
+  scope expansion. The historical 55-proposal list was not replayed for 11C.
+  See IMPLEMENTATION_NOTES for comparison scope and limitations. Only documentation
+  and VERSION change in 11C.
+- [ ] **11C – Local release gate.** Full pytest with skip reasons, frozen
+  word-level comparison against 11A, and review of the production Word probes
+  (including both comments on the same note, precise/fallback placement, existing
+  comments, navigation, numbering, no repair prompts, independent accept/reject
+  and save/reopen). Record actual Word build and observations; exercise a
+  representative non-sensitive document through the service with motivations on.
+  Reuse verified observations from 11B, repeating any checks not yet performed.
+- [ ] **11C – Dev release acceptance.** Merge/push to dev only after the local
+  gate. Verify the exact Actions commit, fresh dependency installation, full pytest,
+  release archive/digest, managed-identity login and dev-slot deployment. Verify
+  health/build metadata and a practical review/download in the dev GUI and Word.
+  Carry forward the incomplete practical 1.2.3 checks. Delete the feature branch
+  only once verified. Production promotion is separate.
 
 ### Release maintenance
 
