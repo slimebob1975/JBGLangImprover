@@ -1337,3 +1337,55 @@ review lock. The ordinary Python suite contains a static GUI contract
 check for environments without Node. Real native browser/Word
 behavior still needs a practical local check. Keep the feature branch
 through the 13D release gate.
+
+
+## Patch 13D – Release 1.2.5
+
+### Accepted local development and scope
+
+13D is prepared on the exact contents of the pushed 13C commit
+`792a7b11502d0abcb975455d17e0e4dff6b713ff` on
+`feature/repeat-downloads`. GitHub comparison shows it is one commit
+ahead of 13B, with all six changed blob hashes matching the locally
+prepared patch. The previous accepted dev base is `63cf3d6` (1.2.4).
+
+- 13A (`0d317972fbba94aaf89db7ebbccba59d2bb74f26`): reject partial
+  HTTP byte transfers and validate result ZIP, exact HTTP 200, review
+  outcome and expected decoded byte length. Maintainer reported local
+  full pytest and GUI success.
+- 13B (`6dc390a27ed87c3920d310c4c0cdfaf350cee62a`): remove deletion
+  after normal download; fixed expiry from published DOCX mtime, same
+  deadline for sanitized companion, no access renewal. Maintainer
+  reported all checks green following the local test instructions.
+- 13C (`792a7b11502d0abcb975455d17e0e4dff6b713ff`): initial automatic
+  delivery, manual repeat/retry on the same page, fixed unavailable
+  message and disabled button after recognized unavailable 404.
+  Maintainer reported full pytest passing and confirmed GUI testing.
+  At preparation, offline checks passed: 416 unittest cases (one native
+  Windows PowerShell test skipped), 220 direct/parametrized cases and 38
+  JavaScript fake-DOM cases. These are not counts from the maintainer's
+  real full pytest run. Exact Windows counts, separate manual partial/
+  offline-retry/expiry observations and Word build were not supplied.
+
+13D is documentation/version only (1.2.4 -> 1.2.5):
+BACKLOG.md, IMPLEMENTATION_NOTES.md, README.md and VERSION. No model,
+rendering, safety-guard, test, dependency, deployment or retention changes
+beyond 13A–C. In particular no new application-specific encryption,
+browser persistence or delivery-acknowledgement protocol. Server-side
+expiry rejects new requests after 86400 seconds; actual deletion occurs
+on the existing cleanup schedule and may lag if the service is stopped
+or deletion fails. Restart/storage loss can remove a result earlier.
+The unchanged one-hour original/diagnostic fallback and 30-day log
+policy remain.
+
+### Release gate and dev acceptance (pending)
+
+Follow the README 1.2.5 checklist before and after the merge. Run the
+full local pytest suite with skip reasons, optional Node regression,
+review the intended paths and VERSION. Reuse approved 13A–C practical
+observations and complete any missing repeat download and Word checks.
+Merge only to dev after local acceptance; check the real Linux Actions
+run including packaging/digest and Azure Login/OneDeploy, /healthz,
+/config and deployed GUI/Word repeat download. Record actual observed
+results and the exact dev SHA/run URL before deleting the feature
+branch. Production promotion is not authorized by patch 13D.

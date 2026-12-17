@@ -540,6 +540,14 @@ Model calls use the bounded application-owned transient retry policy and shared 
 The page shows the version under the title, e.g. "Version 1.0.0 · a1b2c3d (dev)", and the same information is saved in `<file>_run_summary.json` and in "Om klarspråkningen", so every result can be traced to the code that produced it.
 
 - The version number is in the file `VERSION`; update it by hand for each release.
+- Version 1.2.5 hardens full DOCX delivery (exact HTTP 200, ZIP integrity,
+  outcome and decoded size checks; no byte-range responses), keeps published
+  complete/partial results and sanitized details for at most 24 hours from
+  publication, and allows re-download/retry on the current page without a
+  new review. Ordinary downloads do not delete results or renew expiry.
+  Original/diagnostic and log cleanup, model calls, rendering, Azure
+  authentication and workflows are unchanged. See
+  [implementation notes](IMPLEMENTATION_NOTES.md#patch-13d--release-125).
 - Version 1.2.4 adds Word-compatible footnote motivation comments in tracked
   mode. Prefer the unique stable footnote reference in the main document;
   use the safe single-reference paragraph fallback when necessary. Each
@@ -817,6 +825,51 @@ The prod workflow definition is updated for a future separate promotion, but
 patch 12 tests deploy only to dev. Do not push or dispatch a prod deployment.
 Record the exact successful Actions run and practical outcome before deleting
 the patch 12 feature branch.
+
+### Dev release acceptance checklist (1.2.5 / patch 13D)
+
+13D changes only BACKLOG.md, IMPLEMENTATION_NOTES.md, README.md and VERSION.
+The 13A–C runtime changes are covered by isolated Python regression and
+dependency-free JavaScript tests. Before merging and accepting dev:
+
+1. On `feature/repeat-downloads`, in the project's activated venv, run
+   `python -m pytest -q -rs` and review all skips (two Linux shell execution
+   tests are expected skips on Windows). Run
+   `node tests/test_review_outcome_gui.cjs` if Node is available. Verify
+   `git diff --check`, the four intended paths, and VERSION 1.2.5.
+2. Reuse verified practical results from 13A–C and complete any missing
+   checks: use a small non-sensitive DOCX for one review, confirm the first
+   automatic download opens in Word without repair and retains the expected
+   tracked changes/comments, and click Ladda ner igen. Confirm identical
+   downloaded bytes, no new POST /upload/ or model call, and locked settings.
+   A full successful result has no modal; partial results retain their
+   distinct filename and warning. Reload to reset the page. Optionally
+   simulate a transient connection failure after completion with DevTools
+   offline/online; the retry should fetch the same result. Do not induce real
+   API failures or change the timestamps of actual service files. Isolated
+   tests cover exact expiry, deletion failure, partial results and integrity
+   errors. The 24-hour window is not a storage-durability guarantee.
+3. Commit and push the verified release feature branch, fast-forward update
+   dev, merge the feature branch and inspect/push the resulting dev commit.
+   Keep the feature branch until dev acceptance. Do not touch prod.
+4. In the exact resulting dev Actions run check successful fresh dependency
+   installation, full pytest (including Linux shell execution; investigate
+   unexpected skips), archive/metadata, artifact download, digest/ZIP
+   verification, Azure Login v3.1.0 via system-assigned managed identity
+   without Node 20 warning, and OneDeploy to the dev slot. No workflow
+   changes are introduced by 13D.
+5. On the deployed dev service confirm HTTP 200 and `{"ok": true}` from
+   /healthz and version 1.2.5, expected full Git SHA, branch and environment
+   dev from /config and the version label. Hard reload if assets are cached.
+   Perform a non-sensitive GUI and Word review with automatic/repeat download.
+   Confirm the same bytes and no new upload when repeating; verify the original
+   failure-only modal still behaves as intended. No need to wait 24 hours
+   or intentionally break the deployed service.
+6. Record exact dev SHA, Actions run URL, test/skip counts, deployment and
+   actual health/config/GUI/Word observations. Only delete the merged feature
+   branch after these pass. Close dev acceptance in a later documentation
+   update; no deployment solely to mark the checklist. Prod promotion is a
+   separate decision.
 
 ---
 

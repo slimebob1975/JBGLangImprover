@@ -2,14 +2,16 @@
 
 ## Release status and next development cycles (priority order)
 
-Version 1.2.4 is the accepted dev release. Patch 12 (Azure Login Node 24)
-passed local pytest and technical dev acceptance on 2026-12-17 at `63cf3d6`
-([Actions run 50055989779](https://github.com/slimebob1975/JBGLangImprover/actions/runs/50055989779));
-the maintainer approved moving on. VERSION is unchanged. The next cycle
-(patch 13) addresses full-result integrity and manual repeat downloads on
-`feature/repeat-downloads`. 13A is prepared; 24-hour result retention and
-repeat-download UI are separate subsequent patches. Production promotion
-is not part of this cycle.
+Version 1.2.4 remains the last accepted dev release. Patch 12 (Azure Login
+Node 24) passed local pytest and technical dev acceptance on 2026-12-17 at
+`63cf3d6` ([Actions run 50055989779](https://github.com/slimebob1975/JBGLangImprover/actions/runs/50055989779)).
+Patch 13A–C are implemented, locally approved and pushed on
+`feature/repeat-downloads`. Patch 13D prepares release 1.2.5: full-download
+integrity, fixed 24-hour result retention and repeated downloads from the
+current page. Local release gate, merge and actual dev acceptance remain
+open; retain the feature branch until verification succeeds. Production
+promotion is not part of this cycle.
+
 The stability and failure-reporting cycles were informed by comparison with the
 sister service JBGtranscription (Transkriberingshjälpen). Keep the two
 codebases, application identities, deployment settings and document
@@ -304,16 +306,26 @@ Sister-service references: [model/key preflight (16 Dec)](https://github.com/sli
   preserve partial-result warnings, give an honest expiry/unavailable message;
   no new upload/model call. An authoritative unavailable 404 disables
   the retry button; a transient delivery failure permits retry.
-- [ ] **13C – Local gate.** Run full pytest and Node GUI regression if Node
-  is available. Verify the initial automatic download, repeated download
-  button and identical result in Word, locked settings and no new review.
-  Verify partial and transient failure/unavailable states with isolated
-  mock tests (or synthetic local data), not real OpenAI failures.
-  Commit/push on the existing branch before 13D.
-- [ ] **13D – Verification and release 1.2.5.** Full local regression,
-  practical GUI and Word checks, documentation and VERSION. Merge to dev,
-  verify Linux runner/deployment, health/version and download behavior before
-  branch cleanup. Production promotion separate.
+- [x] **13C – Local gate.** Maintainer reported full pytest passing and
+  subsequently confirmed successful practical GUI testing. Pushed at
+  `792a7b1` on `feature/repeat-downloads`. The prepared offline regression
+  included 38 dependency-free GUI cases; exact Windows counts and separate
+  observations for the offline retry, partial/expiry cases and Word build
+  were not provided. Not merged to dev.
+- [x] **13D – Documentation and VERSION 1.2.5 (prepared).** Close the local
+  13A–C history, summarize the fixed-window contract and document the release
+  checks. No application, test, dependency, prompt, or workflow changes.
+- [ ] **13D – Local release gate.** Full pytest, review skip reasons, optional
+  Node GUI regression, confirm VERSION 1.2.5 and only the four intended
+  documentation/version paths changed by 13D. Reuse 13A–C practical
+  observations; complete outstanding checks of identical repeated downloads,
+  no new review and Word output where not already verified. Commit/push
+  the feature branch.
+- [ ] **13D – Dev acceptance.** Merge the tested feature branch into updated
+  dev; verify the exact Linux Actions run, digest/ZIP and Azure dev slot,
+  health, config/version, and practical GUI/Word repeat download. Keep
+  production untouched and retain the feature branch until acceptance.
+  Follow README's 1.2.5 checklist; record observed outcomes, not assumptions.
 
 ### Later candidates from the sister service (not yet committed to release scope)
 
