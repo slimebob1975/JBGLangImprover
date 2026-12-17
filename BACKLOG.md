@@ -2,15 +2,15 @@
 
 ## Release status and next development cycles (priority order)
 
-The last successful dev deployment was 1.2.1 (`b751645`). Version 1.2.2
-was merged to `dev` (`bc3c90e`), but the first dev build failed in the
-Linux workflow test harness before packaging or deployment. Dev release
-acceptance remains open. The
-stability cycle was informed by comparison with the sister service
-JBGtranscription (Transkriberingshjälpen), version 1.3.0, on 2026-12-16.
-Keep the two codebases, application identities, deployment settings and
-document pipelines separate. Develop and test each patch on a feature
-branch; do not promote to production as part of this cycle.
+Version 1.2.2 was successfully deployed to `dev` on 2026-12-16
+(`82edddc`, [Actions run 49829050466](https://github.com/slimebob1975/JBGLangImprover/actions/runs/49829050466)).
+The technical release checks passed. The separate practical DOCX smoke
+test outcome was not reported in the development record. The stability
+cycle was informed by comparison with the sister service JBGtranscription
+(Transkriberingshjälpen), version 1.3.0, on 2026-12-16. Keep the two
+codebases, application identities, deployment settings and document
+pipelines separate. Develop and test each patch on a feature branch;
+production promotion is a separate decision.
 
 ### Patch 9 – Regression testing and release stability
 
@@ -51,11 +51,11 @@ for evidence and limitations.
   and negative paths. SHA-256 and ZIP checks stop a missing, invalid or
   substituted artifact before Azure login. The 9D Windows pytest and
   offline Linux results are recorded above; actual CI verification
-  requires the 9E.1 runner-harness correction below.
+  passed after the 9E.1 runner-harness correction below.
 - [x] **9E – Release documentation and VERSION 1.2.2.**
   Update README, IMPLEMENTATION_NOTES and this status; prepare the
   version-only release with no application, test or workflow changes.
-- [ ] **9E.1 – Linux runner test-harness compatibility.**
+- [x] **9E.1 – Linux runner test-harness compatibility** (`82edddc`).
   The first dev run failed because the workflow test launcher did not
   produce its command log. The runner's Python toolchain sets
   LD_LIBRARY_PATH, which the fixture previously discarded; a local
@@ -63,17 +63,15 @@ for evidence and limitations.
   only the toolchain search paths, use a test-owned child of RUNNER_TEMP
   when available, and report the original launcher error on failure.
   Keep all build, regression, archive, hash and deployment gates intact.
-  Rerun the full suite and verify on the actual runner.
-- [ ] **9E – Dev release acceptance (after applying 9E.1).**
-  Rerun the complete pytest suite, review skips, commit and merge the
-  correction to `dev`. Verify that the GitHub Actions run for the exact merged commit
-  passes the build (including both Linux-specific workflow tests), artifact
-  verification and Azure deploy. Check `/healthz`, `/config`, the GUI
-  version/commit and a smoke test with a non-sensitive test DOCX and
-  authorized model/key. Record the deployed commit, workflow run and
-  smoke-test result before closing the cycle. Follow the checklist in
-  README. Production promotion is a separate decision and is not authorized
-  by this dev release.
+  The corrected full suite passed on Windows and the actual runner.
+- [x] **9E – Technical dev release acceptance.** The corrected deploy
+  for commit `82edddc` ran 552 tests and 234 subtests successfully
+  (one Windows-specific skip), packaged 113 tracked files plus fresh
+  build metadata, passed the SHA-256/ZIP checks, authenticated with
+  managed identity and deployed to the dev slot.
+- [ ] Record the practical dev smoke test outcome (health, GUI
+  version/commit and a non-sensitive DOCX review/download using the
+  deployed service) when confirmed. Production promotion is separate.
 
 Sister-service references (do not copy application-specific changes verbatim):
 - [Local start gate and test isolation (15 Dec)](https://github.com/slimebob1975/JBGtranscription/commit/71d0424344ee607c335331e6aa56d565a846c376).
@@ -89,20 +87,20 @@ proposals. Distinguish the success of the requested review from successful
 technical rendering of a document, while keeping the local/global pipelines
 and document-integrity checks unchanged.
 
-- [ ] Validate file/request settings and check the API key and selected model at upload before
+- [ ] **10A – Safe upload preflight.** Validate file/request settings and check the API key and selected model at upload before
   persisting the upload in the service runtime directories or creating a job. Use a short,
   bounded metadata-only check, no inference, no document or prompt text sent during preflight,
   and no retry loop. Explain that a successful metadata check does not guarantee inference
   permission, remaining quota or successful later calls (restricted keys may lack
   model-metadata access). Frozen offline replays must not acquire an API dependency.
-- [ ] Classify failures using stable application-owned codes and safe Swedish messages:
+- [ ] **10B – Safe runtime failure contract.** Classify failures using stable application-owned codes and safe Swedish messages:
   missing key (local validation), rejected key (401), model/access errors (403/404), exhausted
   quota versus temporary rate limit (429), connection/timeout, transient 5xx and other
   rejected or unexpected requests. Do not pass raw upstream exceptions, keys or sensitive
   request/document data to the browser or ordinary logs/diagnostics; apply the same safe error
   contract across status, upload, run summaries and reports. Retain safe technical context
   such as phase, error class/code and counts.
-- [ ] Adapt permanent-error handling to the parallel local chunks and optional global review.
+- [ ] **10C – Honest review completion and scheduling.** Adapt permanent-error handling to the parallel local chunks and optional global review.
   Stop scheduling unnecessary work after authentication, model-access or quota failures and
   avoid repeatedly retrying permanent failures; explicitly handle already in-flight requests.
   Preserve appropriate bounded retries for transient errors rather than copying the sister
@@ -111,13 +109,15 @@ and document-integrity checks unchanged.
   local review must not be reported as a successful review with zero proposals. The optional
   global review must still not discard a successful local result. No changes to quality guards
   or anchor safety.
-- [ ] Show the safe reason and review completeness in the GUI, `_run_summary.json` and "Om
+- [ ] **10D – Visible review outcomes and regression tests.** Show the safe reason and review completeness in the GUI, `_run_summary.json` and "Om
   klarspråkningen" when included. Preserve successful partial results only when their
   limitations are made explicit; a result-write failure is a failed job. Test
   missing/invalid/restricted keys, model access, quota, transient failures, parallel
   scheduling, partial results, all-failed versus genuine zero-proposal runs, failed
   downloads/status and absence of sensitive content using mocked clients. Reuse frozen
   proposals where relevant.
+
+- [ ] **10E – Release documentation and version bump.** Complete regression and dev verification; record remaining limitations before promotion.
 
 Sister-service references: [model/key preflight (16 Dec)](https://github.com/slimebob1975/JBGtranscription/commit/3c9c23fa97f0de77f67e805f8f59da4822001968) and [safe error classification and partial results (16 Dec)](https://github.com/slimebob1975/JBGtranscription/commit/6c8dad501e81d431620b3879a0e0b3cc0ecde2c2).
 
@@ -132,6 +132,16 @@ Sister-service references: [model/key preflight (16 Dec)](https://github.com/sli
   marker, numbering, tracked changes, existing comments and accept/reject text. Do not reopen
   the resolved 8B text-anchor issue or relax guards to improve comment coverage. Verify in
   Word before marking complete.
+
+### Release maintenance
+
+- [ ] Upgrade `azure/login@v2` to a supported Node 24 version in a
+  separate dev-tested patch, preserving system-assigned managed identity
+  (`auth-type: IDENTITY`), tenant/subscription references and deployment
+  targets. The successful 1.2.2 run used v2 under Node 24; GitHub reported
+  its runtime deprecation. Do not change authentication to OIDC merely
+  for this action upgrade. Prefer completing this before production
+  promotion.
 
 ### Later candidates from the sister service (not yet committed to release scope)
 

@@ -1,5 +1,8 @@
 from fastapi import FastAPI, File, UploadFile, Request, Form, Response, BackgroundTasks
 from fastapi.responses import FileResponse, HTMLResponse, JSONResponse
+from fastapi.exceptions import RequestValidationError
+from fastapi.exception_handlers import request_validation_exception_handler
+from starlette.concurrency import run_in_threadpool
 from starlette.background import BackgroundTask
 from contextlib import asynccontextmanager
 import asyncio
@@ -8,6 +11,8 @@ from fastapi.templating import Jinja2Templates
 from dotenv import load_dotenv
 from starlette.middleware.base import BaseHTTPMiddleware
 import os, sys
+import math
+from zipfile import ZipFile, BadZipFile
 from urllib.parse import unquote_plus
 import shutil
 import logging
@@ -16,6 +21,7 @@ import time
 from app.src.JBGLanguageImprover import JBGLanguageImprover
 from app.src.JBGDataRetention import delete_files, keep_debug_data, run_file_paths
 from app.src.JBGBuildInfo import get_build_info
+from app.src.JBGOpenAIPreflight import FAILURES, check_openai_model, validate_model_settings
 from app.src.JBGEditLevel import MIN_LEVEL, MAX_LEVEL, edit_level_config, get_edit_profile
 import uuid
 
@@ -236,12 +242,47 @@ def get_editable_prompt():
     editable_part, _, _ = load_prompt_parts(os.path.join(BASE_DIR, "policy", "prompt_policy.md"))
     return {"editable_prompt": editable_part}
 
+def reject_upload(code):
+    # All codes/messages are application-owned. No request values or upstream
+    # error details enter the response or ordinary logs on a rejected upload.
+    status, message = FAILURES[code]
+    logging.getLogger("jbg.preflight").warning("Upload rejected before job: code=%s", code)
+    return JSONResponse({"detail": {"code": code, "message": message}}, status_code=status)
+
+
+@app.exception_handler(RequestValidationError)
+async def safe_upload_validation_error(request: Request, exc: RequestValidationError):
+    if request.url.path == "/upload/":
+        return reject_upload("upload_form_invalid")
+    return await request_validation_exception_handler(request, exc)
+
+
+def valid_word_upload(file: UploadFile) -> bool:
+    # Preserve the original filename only if it is a safe single component.
+    # Inspect the ZIP directory, not document XML or extracted contents.
+    name = file.filename or ""
+    if (not name.lower().endswith(".docx") or len(name) <= 5
+            or any(c in name for c in '/\\<>:"|?*')
+            or any(ord(c) < 32 or ord(c) == 127 for c in name)):
+        return False
+    try:
+        with ZipFile(file.file) as archive:
+            for part in ("[Content_Types].xml", "word/document.xml"):
+                info = archive.getinfo(part)
+                if info.is_dir() or info.file_size == 0 or info.flag_bits & 1:
+                    return False
+        file.file.seek(0)
+        return True
+    except (BadZipFile, KeyError, OSError, ValueError):
+        return False
+
+
 @app.post("/upload/")
 async def upload_file(
     background_tasks: BackgroundTasks,
     file: UploadFile = File(...),
-    api_key: str = Form(...),
-    model: str = Form(...),
+    api_key: str = Form(""),
+    model: str = Form(""),
     editable_prompt: str = Form(""),
     temperature: float = Form(0.7),
     include_motivations: bool = Form(True),
@@ -251,7 +292,36 @@ async def upload_file(
     global_review: bool = Form(False),
     edit_level: int | None = Form(None, ge=MIN_LEVEL, le=MAX_LEVEL),
 ):
+    # FastAPI may spool multipart data temporarily, but no service runtime
+    # file, per-job logger, cleanup or job is created before these checks.
+    api_key, model = api_key.strip(), model.strip()
+    failure = validate_model_settings(api_key, model)
+    if failure:
+        return reject_upload(failure)
+    if docx_mode not in {"simple", "tracked"} or not math.isfinite(temperature) or not 0 <= temperature <= 1:
+        return reject_upload("upload_settings_invalid")
+    if not await run_in_threadpool(valid_word_upload, file):
+        return reject_upload("upload_file_invalid")
+
+    # Assemble and validate exactly the same prompt, but before any job
+    # or API metadata call. The prompt itself is never sent in preflight.
+    editable_part = editable_prompt.strip()
+    try:
+        default_editable, locked_before, locked_after = load_prompt_parts(os.path.join(BASE_DIR, "policy", "prompt_policy.md"))
+    except (OSError, ValueError):
+        return reject_upload("upload_unavailable")
+    full_prompt = f"{locked_before}\n\n{editable_part}\n\n{locked_after}"
+    try:
+        validate_prompt(full_prompt)
+    except ValueError:
+        return reject_upload("upload_prompt_invalid")
+    prompt_customized = _normalize_prompt(editable_part) != _normalize_prompt(default_editable)
     edit_profile = get_edit_profile(edit_level)
+
+    failure = await check_openai_model(api_key, model)
+    if failure:
+        return reject_upload(failure)
+
     # Generate job ID and paths
     job_id = str(uuid.uuid4())
     input_path = os.path.join(UPLOAD_DIR, job_id + "_" + file.filename)
@@ -285,12 +355,6 @@ async def upload_file(
                 edit_level, edit_profile.key if edit_profile else None)
     logger.info("Word-level tracked changes enabled by default (safe span fallback)")
 
-    # Extract prompt parts and validate
-    editable_part = editable_prompt.strip()
-    default_editable, locked_before, locked_after = load_prompt_parts(os.path.join(BASE_DIR, "policy", "prompt_policy.md"))
-    full_prompt = f"{locked_before}\n\n{editable_part}\n\n{locked_after}"
-    validate_prompt(full_prompt)
-    prompt_customized = _normalize_prompt(editable_part) != _normalize_prompt(default_editable)
     logger.info(f"✏️ Prompt customized: {prompt_customized}")
 
         # Background processing

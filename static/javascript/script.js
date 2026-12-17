@@ -163,6 +163,38 @@ function applyTemperaturePolicy() {
     }
 }
 
+// Only application-owned codes (and their assigned HTTP statuses) are
+// trusted as a rejection before a job was created. Never display raw
+// response text or unlock an uncertain/running job.
+const uploadRejectionMessages = {
+    openai_key_missing: [400, "Ange en OpenAI API-nyckel."],
+    openai_model_missing: [400, "Välj en språkmodell."],
+    openai_key_rejected: [400, "OpenAI godkände inte API-nyckeln. Kontrollera nyckeln."],
+    openai_model_unavailable: [400, "OpenAI gav inte åtkomst till vald modell eller modellinformationen. Kontrollera nyckelns behörighet eller välj en annan modell."],
+    openai_quota: [429, "OpenAI-kontots tillgängliga kvot är förbrukad. Kontrollera fakturering och budget."],
+    openai_rate_limit: [429, "OpenAI begränsar antalet anrop just nu. Försök igen om en stund."],
+    openai_connection: [503, "Kunde inte nå OpenAI i tid. Försök igen om en stund."],
+    openai_unavailable: [503, "OpenAI är tillfälligt otillgängligt. Försök igen om en stund."],
+    openai_check_failed: [503, "Kunde inte kontrollera API-nyckeln och modellen. Kontrollera inställningarna och försök igen."],
+    upload_file_invalid: [400, "Välj en giltig Word-fil (.docx)."],
+    upload_settings_invalid: [400, "Kontrollera inställningarna för granskningen."],
+    upload_form_invalid: [422, "Kontrollera filen och inställningarna för granskningen."],
+    upload_prompt_invalid: [400, "Instruktionen innehåller otillåtna markörer. Kontrollera instruktionen."],
+    upload_unavailable: [503, "Tjänsten kan inte förbereda språkgranskningen just nu. Försök igen senare."],
+};
+
+async function readUploadRejection(response) {
+    if (![400, 422, 429, 503].includes(response.status)) return "";
+    try {
+        const code = (await response.json())?.detail?.code;
+        if (typeof code !== "string" || !Object.hasOwn(uploadRejectionMessages, code)) return "";
+        const [status, message] = uploadRejectionMessages[code];
+        return status === response.status ? message : "";
+    } catch {
+        return "";
+    }
+}
+
 document.getElementById("uploadForm").addEventListener("submit", async (e) => {
     e.preventDefault();
 
@@ -188,7 +220,7 @@ document.getElementById("uploadForm").addEventListener("submit", async (e) => {
         return;
     }
 
-    lockUI();
+    const restoreRejectedUpload = lockUI();
     startProcessing();
 
     const formData = new FormData();
@@ -210,7 +242,15 @@ document.getElementById("uploadForm").addEventListener("submit", async (e) => {
             body: formData
         });
 
-        if (!res.ok) throw new Error(`Upload failed: ${res.status}`);
+        if (!res.ok) {
+            const message = await readUploadRejection(res);
+            if (message) {
+                restoreRejectedUpload();
+                updateStatus(message + " Ingen språkgranskning startades.", "status-error");
+                return;
+            }
+            throw new Error(`Upload failed: ${res.status}`);
+        }
         const { job_id, original_filename } = await res.json();
         if (!job_id || !original_filename) throw new Error("Invalid upload response");
         await pollForResult(job_id, original_filename);
@@ -288,7 +328,7 @@ function startProcessing() {
     const started = performance.now();
     const elapsed = document.getElementById("processingElapsed");
     document.getElementById("status").textContent = "";
-    document.getElementById("processingDetail").textContent = "Dokumentet skickas till tjänsten…";
+    document.getElementById("processingDetail").textContent = "Dokumentet skickas och API-nyckeln och modellen kontrolleras…";
     document.getElementById("processingLevel").textContent =
         `Bearbetningsnivå: ${document.getElementById("editLevelDisplay").textContent}`;
     function tick() {
@@ -319,15 +359,14 @@ function updateStatus(message, className) {
     status.textContent = message;
 }
 
-// Formuläret låses när en körning startar och förblir låst även när den är
-// klar eller har misslyckats. En ny körning kräver att sidan laddas om
-// (se tipset om Ctrl-Shift-R i sidfoten).
+// En startad eller osäker körning behåller spärren. Endast en bekräftad
+// avvisning före jobbstart får återställa formulärets tidigare tillstånd.
 function lockUI() {
     const ids = ["documentFile", "apiKey", "model", "editablePrompt", "editLevel", "temperature", "includeMotivations", "globalReview", "includeAboutSection", "computeLix", "simpleMarking", "trackedChanges", "button"];
-    ids.forEach(id => {
-        const el = document.getElementById(id);
-        if (el) el.disabled = true;
-    });
+    const controls = ids.map(id => document.getElementById(id)).filter(Boolean);
+    const previous = controls.map(el => [el, el.disabled]);
+    controls.forEach(el => { el.disabled = true; });
+    return () => previous.forEach(([el, disabled]) => { el.disabled = disabled; });
 }
 
 

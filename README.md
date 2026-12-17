@@ -35,7 +35,33 @@ The form includes the following options:
 
 The editable prompt only affects the local review; the global review has its own fixed policy. When the service runs behind Azure App Service authentication, the page shows "Inloggad som: …" (otherwise "okänd användare"); the name is for display only and is never used for authorization.
 
-The form stays locked after a run; reload the page (Ctrl-Shift-R) to start a new one.
+### API key and model check before a job
+
+On **Ladda upp**, the server validates the selected settings, editable
+prompt markers and a safe DOCX filename and package directory (required
+nonempty Word parts, without extracting document content). Temperature
+must be finite and in the GUI's 0–1 range; markup mode must be supported.
+It then makes one metadata-only request for the chosen OpenAI model using
+the submitted key, with no inference, no document or prompt text sent
+to OpenAI, no SDK retries and a 10-second total request deadline. The
+preflight runs only at web upload, not in offline replay or the rendering
+and review engines.
+
+A rejected preflight creates no service upload, result, job or run log
+and does not run cleanup. Multipart parsing may already have used
+framework-managed temporary storage. The UI shows an application-owned
+Swedish error and restores the previous enabled/disabled controls, so
+the user can correct the settings and retry. A successful or uncertain
+job keeps the existing form lock; reload the page (Ctrl-Shift-R) to
+start a new run.
+
+A successful metadata check is not proof of permission to run inference,
+remaining quota, model suitability or later request success. A restricted
+key with no permission to read model metadata can be rejected even
+when inference would be allowed. The application does not send arbitrary
+upstream exception text or submitted inputs in preflight errors; response
+details use stable application-owned codes and messages. Failures during
+the actual review and result handling are a separate part of patch 10.
 
 ---
 
@@ -427,7 +453,7 @@ Web-app tests use `tests.runtime_isolation.isolated_app()` (or the pytest
 directory with its own uploads, results, logs and jobs. Close TestClient
 instances before the context exits. The actual retention and download logic
 runs against those temporary files only. The full pytest suite disables
-inherited diagnostic flags and .env loading, blocks unmocked OpenAI clients,
+inherited diagnostic flags and .env loading, blocks unmocked synchronous and asynchronous OpenAI clients,
 and restores environment overrides after each test. Tests may explicitly
 enable diagnostics only in test-owned locations. Run serially within each
 process; these app tests temporarily change process-global paths and cwd.

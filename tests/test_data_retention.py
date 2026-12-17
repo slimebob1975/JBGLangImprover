@@ -81,6 +81,7 @@ class AppRetentionTests(unittest.TestCase):
         client = SimpleNamespace(chat=SimpleNamespace(completions=SimpleNamespace(create=lambda **k: SimpleNamespace(
             choices=[SimpleNamespace(message=SimpleNamespace(content="[]"))], usage=None))))
         with mock.patch.object(suggestor_module.openai, "OpenAI", return_value=client), \
+             mock.patch("app.src.JBGOpenAIPreflight.openai.AsyncOpenAI"), \
              mock.patch.dict(os.environ, {DEBUG_ENV_VAR: debug}):
             response = self.client.post("/upload/", data={
                 "api_key": "sk-test", "model": "test-model", "editable_prompt": editable,

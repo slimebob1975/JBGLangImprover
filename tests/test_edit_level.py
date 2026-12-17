@@ -1,4 +1,6 @@
 import logging
+import io
+from docx import Document
 from pathlib import Path
 from unittest.mock import patch
 
@@ -48,10 +50,13 @@ def test_upload_passes_level_and_builds_local_prompt(main, level, key):
         data['edit_level'] = str(level)
     result = Path(main.UPLOAD_DIR) / 'mock-result.docx'
     result.write_bytes(b'test')
-    with patch.object(main, 'JBGLanguageImprover') as mock, TestClient(main.app) as client:
+    buffer = io.BytesIO()
+    Document().save(buffer)
+    with patch.object(main, 'JBGLanguageImprover') as mock, \
+         patch('app.src.JBGOpenAIPreflight.openai.AsyncOpenAI'), TestClient(main.app) as client:
         mock.return_value.run.return_value = str(result)
         response = client.post('/upload/', data=data,
-            files={'file':('test.docx', b'test')})
+            files={'file':('test.docx', buffer.getvalue())})
     assert response.status_code == 200
     assert main.jobs_lang[response.json()['job_id']]['error'] is None
     kwargs = mock.call_args.kwargs

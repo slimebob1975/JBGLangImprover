@@ -398,3 +398,62 @@ decision. No production deployment is part of 9E.
   skip, using the same dependency substitution and scope as 9E. Full
   pytest on the maintainer's Windows machine and the real runner is
   still required.
+
+
+## Patch 9 – actual dev release verification
+
+After 9E.1, the maintainer reported full Windows pytest success.
+[Actions run 49829050466](https://github.com/slimebob1975/JBGLangImprover/actions/runs/49829050466)
+on 2026-12-16 successfully built and deployed dev commit
+82edddc2fb01fa6ad25d468492a9354bbcca475a (version 1.2.2):
+552 passed, 1 skipped (Windows-only startup), 234 subtests passed in
+22.97 s. Both Linux workflow tests passed on runner 2.338.2, Python
+3.13.8. Packaging included 113 tracked files plus build_info.json;
+artifact download digest, the build-to-deploy SHA-256 check and ZIP
+integrity passed. Managed identity login succeeded and Azure deploy
+reported success with no build errors/warnings. GitHub warned about
+azure/login@v2's older runtime; track the v3 upgrade separately while
+preserving identity. The actual DOCX smoke-test outcome was not reported;
+do not infer it from deployment success. No production promotion.
+
+## Patch 10A – safe upload preflight
+
+- Validate missing key/model, model identifier, finite 0–1 temperature
+  (the GUI range), render mode, safe DOCX filename and shallow ZIP
+  directory requirements at the web upload boundary. Move the existing
+  prompt assembly and marker validation before the job and before the
+  API call. No arbitrary file-size limit or full document parse is added;
+  document integrity/rendering checks remain unchanged. Preserve optional
+  edit-level behavior and the same assembled prompt on a successful run.
+- A dedicated async SDK client makes one models.retrieve request with
+  max_retries=0 and a 10-second total deadline. It is closed on success
+  or failure. No inference, prompt, document text or real job data are
+  needed. Metadata access is not a guarantee of inference access or
+  quota; restricted keys lacking model-read permission are rejected
+  explicitly rather than silently bypassing the check.
+- Stable fixed Swedish errors for missing/rejected key, inaccessible
+  model/metadata, quota versus temporary rate limit, connection/timeout,
+  upstream service and other preflight failures. Request validation
+  errors at /upload/ no longer echo submitted input. A rejected request
+  does not create service runtime files, a job or per-job logger, call
+  cleanup or schedule work. Framework-managed multipart temporary
+  spooling may occur before the route. No changes to review-engine error
+  handling, model calls after job start, retention policy or offline replay.
+- The GUI displays only codes with their known HTTP statuses and fixed
+  messages (not upstream response text), restores the previous disabled
+  states solely for a confirmed before-job rejection, and permits retry
+  with the same selections. Uncertain and started jobs stay locked.
+- New regression tests exercise local validation, upstream failures,
+  actual async client-call contract and deadline with SDK mocks, no
+  runtime side effects, unchanged successful upload bytes/settings, GUI
+  message parity and both sync/async network guards. Existing edit-level
+  and data retention tests use a valid DOCX and mock metadata retrieval.
+- Local verification: 340 unittest cases passed with one expected
+  Windows-only skip; the nine changed/relevant edit-level HTTP cases
+  also passed when invoked directly. The offline SDK substitute
+  provides the mocked exception/client interfaces, not an actual
+  OpenAI SDK integration test. The complete pytest suite and real
+  project SDK remain to be verified in the maintainer's venv.
+  Node syntax check and a local simulated-DOM exercise of known/unknown
+  rejection and second submission passed; no Node dependency is added.
+  VERSION remains 1.2.2 until the release patch; no workflow changes.
