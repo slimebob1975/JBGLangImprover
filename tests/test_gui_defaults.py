@@ -112,8 +112,28 @@ class GuiDefaultsTests(unittest.TestCase):
         self.assertIn('panel.showModal()', show)
         self.assertIn('if (reviewDialog.open) reviewDialog.close();', script)
         self.assertIn('showReviewDetails(details, outcome, {downloadFailed: true});', script)
-        self.assertIn('downloadResult(jobId, originalFilename, data.outcome, data.review_details)', script)
+        self.assertIn('currentResult = {jobId, originalFilename, outcome: data.outcome, details: data.review_details};', script)
+        self.assertIn('await downloadCurrentResult();', script)
         self.assertIn('response.headers.get("X-JBG-Review-Outcome") !== outcome', script)
+
+    def test_completed_result_uses_non_submit_button_and_page_memory_only(self):
+        html = (ROOT / "templates" / "index.html").read_text(encoding="utf-8")
+        script = (ROOT / "static" / "javascript" / "script.js").read_text(encoding="utf-8")
+        self.assertIn('<button id="button" name="button" type="submit"', html)
+        self.assertIn('let currentResult = null;', script)
+        self.assertIn('let downloadInProgress = false;', script)
+        self.assertIn('if (reviewStarted) return;', script)
+        self.assertIn('if (!currentResult || downloadInProgress) return;', script)
+        self.assertIn('button.type = "button";', script)
+        self.assertIn('markResultUnavailable();', script)
+        # No job ID/document persistence or POST in the manual download path.
+        repeat = script.split("async function downloadCurrentResult()", 1)[1].split(
+            "// Poll sequentially", 1)[0]
+        for forbidden in ("localStorage", "sessionStorage", "indexedDB", "/upload/", "FormData"):
+            with self.subTest(forbidden=forbidden):
+                self.assertNotIn(forbidden, repeat)
+        self.assertIn('await downloadResult(jobId, originalFilename, outcome, details)', repeat)
+        self.assertIn('delivery === "downloaded" ? "Ladda ner igen" : "Försök ladda ner igen"', repeat)
 
     def test_preflight_messages_match_backend_and_only_known_rejections_unlock(self):
         import json

@@ -3,7 +3,6 @@ from fastapi.responses import FileResponse, HTMLResponse, JSONResponse
 from fastapi.exceptions import RequestValidationError
 from fastapi.exception_handlers import request_validation_exception_handler
 from starlette.concurrency import run_in_threadpool
-from starlette.background import BackgroundTask
 from contextlib import asynccontextmanager
 import asyncio
 from fastapi.staticfiles import StaticFiles
@@ -11,6 +10,7 @@ from fastapi.templating import Jinja2Templates
 from dotenv import load_dotenv
 from starlette.middleware.base import BaseHTTPMiddleware
 import os, sys
+import stat
 import math
 from zipfile import ZipFile, BadZipFile
 from urllib.parse import unquote_plus
@@ -126,6 +126,8 @@ def validate_prompt(editable_part: str):
 # ---------------------------------------------------------------------------
 
 CLEANUP_INTERVAL_SECONDS = 600          # var tionde minut
+RESULT_RETENTION_SECONDS = 24 * 3600    # från publicering, aldrig senaste åtkomst
+ABANDONED_RESULT_RETENTION_SECONDS = 3600
 JOB_RETENTION_SECONDS = 3600            # färdiga jobb glöms efter en timme
 UNFINISHED_JOB_RETENTION_SECONDS = 24 * 3600
 cleanup_logger = logging.getLogger("jbg.cleanup")
@@ -145,9 +147,9 @@ def prune_jobs(now=None) -> int:
 
 
 def run_cleanup(logger) -> None:
-    """Uppladdningar och resultat äldre än en timme, loggar äldre än 30 dagar, gamla jobb."""
+    """Skilda gallringstider för uppladdningar, publicerade resultat och loggar."""
     clean_old_files(UPLOAD_DIR, logger, max_age_days=0, max_age_hours=1)
-    clean_old_files(RESULTS_DIR, logger, max_age_days=0, max_age_hours=1)
+    clean_result_files(logger)
     clean_old_files(LOG_DIR, logger, max_age_days=30, max_age_hours=0)
     removed = prune_jobs()
     if removed:
@@ -404,6 +406,11 @@ async def upload_file(
                 # codes. Write it before publication so a reader on another
                 # instance sees it when the authoritative result appears.
                 save_review_details(job_id, details, logger)
+                # A move can preserve the renderer's older mtime. Stamp the
+                # staged file just before atomic publication; all workers use
+                # this immutable mtime, not job creation or last access.
+                published_at = time.time()
+                os.utime(pending_path, (published_at, published_at))
                 os.replace(pending_path, published_path)
             except Exception:
                 failure = ReviewFailure("result_write_failed", "job", "result")
@@ -452,7 +459,7 @@ def failed_status(code, details=None):
     return JSONResponse(
         {"done": True, "outcome": "failed", "status": message, "error": message, "error_code": code,
          "review_details": sanitize_review_details(details, "failed")},
-        status_code=500,
+        status_code=500, headers={"Cache-Control": "no-store"},
     )
 
 
@@ -514,15 +521,101 @@ def published_review_details(job_id, outcome, job):
         return None
 
 
-def published_result(job_id):
+def canonical_job_id(job_id):
+    # Uploads create canonical UUID4 strings. Never derive paths from arbitrary
+    # path components (including Windows separators or noncanonical UUIDs).
+    try:
+        value = uuid.UUID(job_id)
+        return value.version == 4 and str(value) == job_id
+    except (ValueError, AttributeError, TypeError):
+        return False
+
+
+def regular_file_stat(path):
+    """Missing/nonregular files are not publications; other IO failures fail closed."""
+    try:
+        info = os.stat(path, follow_symlinks=False)
+    except FileNotFoundError:
+        return None
+    return info if stat.S_ISREG(info.st_mode) else None
+
+
+def result_candidates(job_id):
     complete, partial, _ = result_paths(job_id)
-    if os.path.isfile(complete) and os.path.isfile(partial):
-        return None, None  # conflicting outcome: fail closed
-    if os.path.isfile(partial):
-        return partial, "partial"
-    if os.path.isfile(complete):
-        return complete, "complete"
-    return None, None
+    candidates = []
+    for path, outcome in ((complete, "complete"), (partial, "partial")):
+        info = regular_file_stat(path)
+        if info is not None:
+            candidates.append((path, outcome, info))
+    return candidates
+
+
+def result_expired(info, now=None):
+    now = time.time() if now is None else now
+    return now >= info.st_mtime + RESULT_RETENTION_SECONDS
+
+
+def published_result(job_id):
+    if not canonical_job_id(job_id):
+        return None, None, None
+    try:
+        candidates = result_candidates(job_id)
+    except OSError:
+        cleanup_logger.warning("Could not inspect published result")
+        return None, None, None
+    # Even an expired conflicting publication must not make its sibling valid.
+    return candidates[0] if len(candidates) == 1 else (None, None, None)
+
+
+def clean_result_files(logger, now=None):
+    """Retain only published DOCX and its companion for the same fixed window.
+
+    Never use a companion's access/write time to extend the window. Pending,
+    orphaned and unrecognized artifacts keep the one-hour fallback. Concurrent
+    missing files and IO errors are harmless; an expired file is unavailable
+    even when its removal fails.
+    """
+    now = time.time() if now is None else now
+    jobs = set()
+
+    def remove_old_artifact(path):
+        try:
+            info = regular_file_stat(path)
+            if info is not None and now > info.st_mtime + ABANDONED_RESULT_RETENTION_SECONDS:
+                delete_files([path], logger)
+        except OSError:
+            logger.warning("Could not inspect abandoned result artifact")
+
+    for filename in os.listdir(RESULTS_DIR):
+        job_id, _, suffix = filename.partition(".")
+        if canonical_job_id(job_id) and suffix in ("result.docx", "partial.result.docx", "review.json"):
+            jobs.add(job_id)
+        else:
+            remove_old_artifact(os.path.join(RESULTS_DIR, filename))
+
+    for job_id in jobs:
+        companion, _ = detail_paths(job_id)
+        try:
+            candidates = result_candidates(job_id)
+            if not candidates:
+                remove_old_artifact(companion)
+                continue
+            if len(candidates) == 2:
+                # An impossible/conflicting pair is never deliverable. When
+                # either expires, delete the newer first so an IO failure
+                # cannot expose a still-unexpired sibling by removing the
+                # older one. If both are expired neither is deliverable.
+                if any(result_expired(info, now) for _, _, info in candidates):
+                    newer, older = sorted(candidates, key=lambda row: row[2].st_mtime, reverse=True)
+                    delete_files([newer[0]], logger)
+                    if regular_file_stat(newer[0]) is None:
+                        delete_files([older[0], companion], logger)
+                continue
+            path, _, info = candidates[0]
+            if result_expired(info, now):
+                delete_files([path, companion], logger)
+        except OSError:
+            logger.warning("Could not inspect result artifacts for cleanup")
 
 
 def completed_message(outcome):
@@ -532,50 +625,135 @@ def completed_message(outcome):
 
 @app.get("/status/{job_id}")
 def check_status(job_id: str):
+    headers = {"Cache-Control": "no-store"}
     job = jobs_lang.get(job_id)
     if job is not None:
-        if job.get("error") or job.get("error_code"):
+        if job.get("error") or job.get("error_code") or job.get("outcome") == "failed":
             return failed_status(job.get("error_code"), job.get("review_details"))
         if not job.get("done"):
             return JSONResponse(
                 {"done": False, "status": job.get("status") or "Bearbetar dokument..."},
-                status_code=202,
+                status_code=202, headers=headers,
             )
 
-    output_path, outcome = published_result(job_id)
-    if output_path and (job is None or job.get("outcome", outcome) == outcome):
-        return {"done": True, "outcome": outcome, "status": completed_message(outcome),
-                "review_details": published_review_details(job_id, outcome, job)}
-    if job is not None:
-        return failed_status("result_file_missing")
+    output_path, outcome, info = published_result(job_id)
+    if info is not None and not result_expired(info) and (job is None or job.get("outcome", outcome) == outcome):
+        return JSONResponse(
+            {"done": True, "outcome": outcome, "status": completed_message(outcome),
+             "review_details": published_review_details(job_id, outcome, job)},
+            headers=headers,
+        )
+    if info is not None or job is not None:
+        # A known expired or unavailable result is a delivery failure, not
+        # a new model failure. Never expose its old companion/details.
+        status, message = DOWNLOAD_ERRORS["download_result_unavailable"]
+        return JSONResponse(
+            {"done": True, "status": message, "error": message,
+             "error_code": "download_result_unavailable"},
+            status_code=status, headers=headers,
+        )
     # Keep the existing unknown-job polling contract (may be another instance).
     return JSONResponse(
         {"done": False, "status": "Bearbetar dokument..."},
-        status_code=202,
+        status_code=202, headers=headers,
     )
 
 
+# Delivery failures are distinct from model/review failures. Return fixed codes
+# and never echo file paths, request headers, or ZIP exception messages.
+DOWNLOAD_ERRORS = {
+    "download_pending": (202, "Resultatfilen är inte klar ännu."),
+    "download_result_unavailable": (404, "Resultatfilen är inte tillgänglig."),
+    "download_range_not_supported": (400, "Hela resultatfilen måste hämtas på en gång."),
+    "download_result_invalid": (500, "Resultatfilen kunde inte verifieras."),
+}
+DOWNLOAD_HEADERS = {"Cache-Control": "no-store", "Accept-Ranges": "none"}
+DOCX_MEDIA_TYPE = "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
+
+
+def download_error(code):
+    status, message = DOWNLOAD_ERRORS[code]
+    return JSONResponse({"error": message, "error_code": code}, status_code=status,
+                        headers=DOWNLOAD_HEADERS)
+
+
+def validated_download_stat(path):
+    """Check the published ZIP in bounded chunks (no extraction or XML parsing).
+
+    Compare metadata before/after validation; the service publishes unique
+    paths atomically and never rewrites them. A concurrent cleanup during the
+    subsequent transfer can still interrupt it; the client checks byte count.
+    """
+    before = os.stat(path)
+    if not stat.S_ISREG(before.st_mode) or before.st_size <= 0:
+        raise ValueError("Invalid result")
+    with ZipFile(path) as archive:
+        names = archive.namelist()
+        if len(names) != len(set(names)):
+            raise ValueError("Duplicate ZIP members")
+        for part in ("[Content_Types].xml", "_rels/.rels", "word/document.xml"):
+            info = archive.getinfo(part)
+            if info.is_dir() or info.file_size == 0 or info.flag_bits & 1:
+                raise ValueError("Invalid Word package")
+        # testzip checks every member's CRC and detects truncated/corrupt data.
+        if archive.testzip() is not None:
+            raise ValueError("Invalid ZIP CRC")
+    after = os.stat(path)
+    if (before.st_dev, before.st_ino, before.st_size, before.st_mtime_ns) != (
+        after.st_dev, after.st_ino, after.st_size, after.st_mtime_ns
+    ):
+        raise ValueError("Result changed during validation")
+    return after
+
+
 @app.get("/download/{job_id}")
-def download_result(job_id: str):
+def download_result(job_id: str, request: Request):
+    if not canonical_job_id(job_id):
+        return download_error("download_result_unavailable")
+    # FileResponse supports range requests and may run its background deletion
+    # even after a 206 response. Reject every Range request before touching the
+    # published file, including malformed ranges or requests with If-Range.
+    if "range" in request.headers:
+        return download_error("download_range_not_supported")
     job = jobs_lang.get(job_id)
     if job is not None:
-        if job.get("error") or job.get("error_code"):
-            return failed_status(job.get("error_code"), job.get("review_details"))
+        if job.get("error") or job.get("error_code") or job.get("outcome") == "failed":
+            response = failed_status(job.get("error_code"), job.get("review_details"))
+            response.headers.update(DOWNLOAD_HEADERS)
+            return response
         if not job.get("done"):
-            return JSONResponse({"error": "Result not found yet"}, status_code=202)
-    output_path, outcome = published_result(job_id)
-    if not output_path or (job is not None and job.get("outcome", outcome) != outcome):
-        if job is not None:
-            return failed_status("result_file_missing")
-        return {"error": "Result not found yet"}
+            return download_error("download_pending")
+    output_path, outcome, info = published_result(job_id)
+    if (not output_path or result_expired(info)
+            or (job is not None and job.get("outcome") != outcome)):
+        return download_error("download_result_unavailable")
+    try:
+        validated = validated_download_stat(output_path)
+        # Recheck the deadline after potentially slow ZIP validation, not
+        # just before it. Do not serve a replaced/re-stamped publication.
+        if (result_expired(validated) or validated.st_mtime_ns != info.st_mtime_ns
+                or validated.st_ino != info.st_ino or validated.st_dev != info.st_dev
+                or validated.st_size != info.st_size):
+            return download_error("download_result_unavailable")
+        info = validated
+    except FileNotFoundError:
+        return download_error("download_result_unavailable")
+    except Exception:
+        # A corrupt ZIP, unsupported compression or IO error is a delivery
+        # failure. Do not send bytes, delete the file, or expose exception text.
+        cleanup_logger.warning("Download rejected: result validation failed")
+        return download_error("download_result_invalid")
 
     filename = f"{job_id}.partial.docx" if outcome == "partial" else f"{job_id}.docx"
+    # A response is not proof of saving to disk. Leave the immutable
+    # result and companion for repeat access until their fixed expiry.
     return FileResponse(
         path=output_path,
         filename=filename,
-        headers={"X-JBG-Review-Outcome": outcome},
-        media_type="application/vnd.openxmlformats-officedocument.wordprocessingml.document",
-        background=BackgroundTask(delete_files, [output_path, *detail_paths(job_id)], cleanup_logger),
+        stat_result=info,
+        headers={**DOWNLOAD_HEADERS, "X-JBG-Review-Outcome": outcome,
+                 "X-JBG-Result-Size": str(info.st_size)},
+        media_type=DOCX_MEDIA_TYPE,
     )
 
 

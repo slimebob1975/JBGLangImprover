@@ -2,13 +2,16 @@
 
 ## Release status and next development cycles (priority order)
 
-Version 1.2.4 (patches 11A–C) has passed local pytest, technical dev
-release acceptance and the maintainer's practical Azure dev tests.
-It was merged on 2026-12-17 at `3bfa829`
-([Actions run 50049849753](https://github.com/slimebob1975/JBGLangImprover/actions/runs/50049849753)).
-Patch 12 is a separate workflow-maintenance change, prepared on
-`feature/azure-login-node24`; VERSION remains 1.2.4, and the new deployment
-is not yet verified. Production promotion is not part of this patch.
+Version 1.2.4 remains the last accepted dev release. Patch 12 (Azure Login
+Node 24) passed local pytest and technical dev acceptance on 2026-12-17 at
+`63cf3d6` ([Actions run 50055989779](https://github.com/slimebob1975/JBGLangImprover/actions/runs/50055989779)).
+Patch 13A–C are implemented, locally approved and pushed on
+`feature/repeat-downloads`. Patch 13D prepares release 1.2.5: full-download
+integrity, fixed 24-hour result retention and repeated downloads from the
+current page. Local release gate, merge and actual dev acceptance remain
+open; retain the feature branch until verification succeeds. Production
+promotion is not part of this cycle.
+
 The stability and failure-reporting cycles were informed by comparison with the
 sister service JBGtranscription (Transkriberingshjälpen). Keep the two
 codebases, application identities, deployment settings and document
@@ -247,25 +250,85 @@ Sister-service references: [model/key preflight (16 Dec)](https://github.com/sli
   build/test/archive gates and app/slot targets. VERSION remains 1.2.4. The
   prod workflow file is prepared on the feature branch/dev only; do not run
   or push the prod branch as part of this maintenance.
-- [ ] **12 – Local gate.** Review the six expected changed files, run full
-  pytest with skip reasons, and confirm VERSION and authentication settings
-  are unchanged. Commit/push the feature branch and merge into dev only after
-  this succeeds.
-- [ ] **12 – Dev acceptance.** Verify the exact pushed commit's fresh Linux
-  regression suite, archive/digest and ZIP checks, Azure Login v3.1.0 using
-  system-assigned managed identity, OneDeploy to dev and absence of the Node
-  20 deprecation warning. Check health/version/build information and a small
-  non-sensitive review in the deployed GUI. Record the outcome and clean up
-  the merged feature branch only after approval. No prod deployment.
+- [x] **12 – Local gate.** Maintainer reported full pytest passing, VERSION
+  1.2.4 unchanged. Exact Windows counts/skip reasons were not provided.
+- [x] **12 – Dev acceptance.** Merged at `63cf3d6`. Successful Actions run
+  50055989779: 619 passed, 1 skipped, 360 subtests passed; archive contained
+  125 tracked files plus build_info.json. Verified digest/ZIP, Azure Login
+  v3.1.0 at the expected SHA, system-assigned managed identity, and OneDeploy
+  to dev; the Node 20 warning was absent. Maintainer reported completion.
+  Separate health/config details were not supplied. No prod deployment.
+
+### Patch 13 – Full downloads and safe repeat downloads
+
+- [x] **13 – Retention and GUI decision.** The maintainer approved keeping
+  successful and partial result DOCX files and their sanitized review-details
+  companion for 24 hours from publication, without immediate deletion after
+  successful download. Never extend expiry on access; enforce the time limit
+  at delivery even before periodic cleanup. Keep immediate original/diagnostic
+  deletion and the one-hour fallback for abandoned originals/diagnostics;
+  logs unchanged. No application-level encryption, delivery acknowledgement,
+  persistent browser result/ID store or job history. Repeat download is from
+  the current page/tab while the result is available, as in the sister service.
+- [x] **13A – Full-download integrity (prepared).** Reproduced the 206 range
+  bug on synthetic files: a partial byte response deleted the whole server
+  file. Reject Range requests without touching result files, require canonical
+  UUID4 job IDs before result path resolution, reject unavailable/pending/
+  conflicting/failed results and validate the generated ZIP (required parts,
+  unique entries, CRC). Only full HTTP 200 DOCX responses carry matching
+  review outcome and expected byte count; the GUI checks exact status, type,
+  outcome and decoded size before starting the download. Fixed safe errors,
+  no-store, delayed object-URL release. Preserve the existing one-shot result
+  deletion and one-hour cleanup in 13A. No renderer or model changes.
+- [x] **13A – Local gate.** Maintainer reported full pytest passing and
+  successful practical GUI testing; pushed at `0d31797` on
+  `feature/repeat-downloads`. Exact Windows counts and separate manual
+  partial-result test were not reported. The failure-only modal and one-shot
+  retention remain in 13A. Not merged to dev.
+- [x] **13B – Result retention and repeat endpoint (prepared).** Stop deletion after
+  successful delivery, retain only the result and sanitized companion for
+  24 hours from publication (not last access), separate abandoned/pending
+  files from completed results, reject expired results even before cleanup.
+  Preserve atomic publication and failure cleanup; verify multiple downloads,
+  cross-worker/restart behavior, no stale/failed result, no API calls and no
+  access-based lifetime extension. Keep all other retention rules unchanged.
+  Stamp the staged DOCX immediately before atomic publication; the unchanged
+  mtime determines expiry even without in-memory job state. Enforce expiry
+  on status and download, and keep pending/orphan artifacts on one-hour
+  fallback. Companions follow the authoritative DOCX's deadline.
+- [x] **13B – Local gate.** Maintainer reported all checks green after full
+  pytest and the requested practical download/re-download check; pushed
+  at `6dc390a` on `feature/repeat-downloads`. Exact Windows test counts
+  were not provided. Not merged to dev.
+- [x] **13C – Manual download/retry GUI (prepared).** Replace Starta after a completed
+  review with Ladda ner igen or Försök ladda ner igen; reuse the current job
+  ID/outcome/filename in page memory only. Prevent concurrent attempts,
+  preserve partial-result warnings, give an honest expiry/unavailable message;
+  no new upload/model call. An authoritative unavailable 404 disables
+  the retry button; a transient delivery failure permits retry.
+- [x] **13C – Local gate.** Maintainer reported full pytest passing and
+  subsequently confirmed successful practical GUI testing. Pushed at
+  `792a7b1` on `feature/repeat-downloads`. The prepared offline regression
+  included 38 dependency-free GUI cases; exact Windows counts and separate
+  observations for the offline retry, partial/expiry cases and Word build
+  were not provided. Not merged to dev.
+- [x] **13D – Documentation and VERSION 1.2.5 (prepared).** Close the local
+  13A–C history, summarize the fixed-window contract and document the release
+  checks. No application, test, dependency, prompt, or workflow changes.
+- [ ] **13D – Local release gate.** Full pytest, review skip reasons, optional
+  Node GUI regression, confirm VERSION 1.2.5 and only the four intended
+  documentation/version paths changed by 13D. Reuse 13A–C practical
+  observations; complete outstanding checks of identical repeated downloads,
+  no new review and Word output where not already verified. Commit/push
+  the feature branch.
+- [ ] **13D – Dev acceptance.** Merge the tested feature branch into updated
+  dev; verify the exact Linux Actions run, digest/ZIP and Azure dev slot,
+  health, config/version, and practical GUI/Word repeat download. Keep
+  production untouched and retain the feature branch until acceptance.
+  Follow README's 1.2.5 checklist; record observed outcomes, not assumptions.
 
 ### Later candidates from the sister service (not yet committed to release scope)
 
-- [ ] Manual download retry: investigate failed/partial downloads and an appropriate retention
-  contract first. Currently Klarspråkshjälpen deletes the result after download (one-hour
-  fallback cleanup); unlike the sister service, repeat download after server-side deletion
-  cannot be achieved with GUI changes alone. Preserve the existing privacy/retention policy
-  unless an explicit change is agreed. No re-upload or model calls merely to retry a download
-  if the result is still available.
 - [ ] Remember non-sensitive user preferences, e.g. model, edit level and output choices,
   validated against the current configuration; do not expand persistence of API keys or
   document contents. Keep security/privacy defaults explicit. Add client-side regression

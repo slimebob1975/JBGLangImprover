@@ -153,9 +153,9 @@ A small `<job_id>.review.json` companion stored in the results directory
 contains only validated counts, fixed phase states, error codes and
 catalogue-owned messages. It is not the opt-in full run summary and
 contains no filename, document text, prompt, key or upstream error.
-It is written before the result is published, removed with the result on
-download or by the existing one-hour cleanup threshold, and removed on
-publication failure. If it is missing, invalid, or cannot be written,
+It is written before the result is published, kept with the result for
+24 hours from publication, and removed on publication failure. A normal
+download never deletes the result or companion. If it is missing, invalid, or cannot be written,
 the result filename still governs complete/partial outcome; the GUI
 states that detailed information is unavailable. A failed job is not
 persisted as a downloadable result; loss of that job's in-memory status
@@ -438,15 +438,85 @@ attachment, not a guarantee of how every Word version displays comments.
 
 ## Data handling and retention
 
+### Download contract (13A)
+
+Only a full HTTP 200 response with the exact DOCX media type, a known
+complete/partial outcome and the application byte count (`X-JBG-Result-Size`)
+is a result download. The server validates the published ZIP (unique member
+names, required nonempty Word parts, CRC of every member) without extraction
+or document XML parsing; this is package integrity, not a complete Word schema
+validation. The frontend compares the decoded blob size with the declared byte
+count before initiating the browser download. It cannot confirm saving to disk.
+Range requests are rejected (400) before accessing files, including requests
+with If-Range. `Cache-Control: no-store` and `Accept-Ranges: none` apply to
+all download responses. Pending results return 202; unavailable, malformed-ID
+or ambiguous/mismatched results return 404; invalid packages return 500 with
+a fixed delivery error. Known failed jobs retain their safe review error.
+Only canonical UUID4 IDs are resolved to result paths. Unknown-job status
+polling remains unchanged. Partial *review* results still use full HTTP 200
+DOCX transfers and retain their distinct outcome and filename; they are not
+HTTP 206 byte transfers. Rejected requests do not delete any result.
+
+### Fixed result retention and repeated downloads (13B)
+
+A complete or partial result is available for repeated full GETs for 24
+hours from publication. The staged DOCX's modification timestamp is set
+immediately before its atomic rename to the final result name. All readers
+use that timestamp, not job creation, the companion's timestamp or last
+access. Status and download refuse expired results even if cleanup has not
+yet removed the files; the download deadline is checked again after ZIP
+validation. Expired or missing results return a fixed unavailable error
+(HTTP 404 on downloads; status also returns 404 for a recognized expired or
+unavailable completed job). A completely unknown status remains 202 for
+cross-worker polling. Status responses now also use `Cache-Control: no-store`.
+
+Repeated downloads read the same immutable bytes; they neither restart
+the review nor renew the deadline. The sanitized companion follows the
+DOCX's lifetime; pending and orphaned artifacts still have the one-hour
+fallback. Clearing in-memory job state does not affect a valid publication.
+Existing DOCX results created before 13B use their existing mtime, rather
+than starting a new 24-hour window at deployment. This assumes the service
+clock and filesystem preserve the timestamp. If the result storage is lost
+during a restart or deployment, the result cannot be recovered; 24 hours
+is a maximum access window, not a backup or availability guarantee.
+Transfers already underway at expiry may complete or be interrupted by
+cleanup. No application-level encryption, delivery acknowledgement or
+persistent browser history is introduced. The GUI continues to start one automatic download.
+
+### Repeat download in the GUI (13C)
+
+After a completed or partial review the **Starta** button becomes
+**Ladda ner igen** when delivery succeeds, or **Försök ladda ner igen**
+if delivery fails temporarily. The manual button is a non-submit
+button that makes only another GET for the same result. Form controls
+remain locked; duplicate clicks, Enter and synthetic submit events
+cannot start a second review. While a download is in progress the
+button is disabled and marked busy. Reload the page to start a new review.
+
+A complete result keeps the normal success status without a modal.
+A partial result keeps its distinct filename and warning on every
+successful download. Transient errors keep the retry button; an
+authoritative HTTP 404 with `download_result_unavailable` disables it
+and explains that the file may have expired or disappeared. A generic
+proxy error is not proof of expiration. Job ID, filename, outcome and
+sanitized details stay only in the current page's memory, not browser
+history/storage or a cached copy of the DOCX. New access does not renew
+the 24-hour server deadline. Reloading loses the repeat-download state.
+
 | What | Kept |
 |---|---|
-| The uploaded Word file and its JSON files | deleted as soon as the run is finished, also after an error |
-| The result file and sanitized review-details companion | deleted after download; otherwise eligible for cleanup after 1 hour |
+| The uploaded Word file and its JSON files | deleted as soon as the run is finished, also after an error; 1-hour fallback |
+| Published complete/partial DOCX and sanitized review-details companion | unavailable at 24 hours from publication; deleted by cleanup, including after repeat downloads |
+| Pending result files, orphaned companions and other abandoned result artifacts | eligible for cleanup after 1 hour |
 | Logs (`logs/<job_id>.log`) | 30 days; they contain no document text, only element ids, reasons and text lengths |
 | Unpacked working copies of the Word file | deleted as soon as each step is done |
-| A job's status in memory | 1 hour after the job finished (24 hours for unfinished jobs) |
+| A job's status in memory | existing 1-hour age limit for finished jobs (24 hours for unfinished jobs), measured from job creation; publication does not depend on memory |
 
-The cleanup runs every 10 minutes and at every upload, so nothing depends on new uploads. The file name of the uploaded document is written to the log.
+The cleanup runs every 10 minutes while the service is running and at every
+upload. Physical deletion may lag the access cutoff by the cleanup interval
+or longer if the service is stopped or deletion fails; an expired result is
+not served even when still present. The file name of the uploaded document
+is written to the log.
 
 For troubleshooting, set `JBG_KEEP_DEBUG_DATA=1`: the upload and its JSON files are then kept (until the 1-hour cleanup) and the logs show the text of rejected proposals. Use it in development environments only.
 
@@ -470,6 +540,14 @@ Model calls use the bounded application-owned transient retry policy and shared 
 The page shows the version under the title, e.g. "Version 1.0.0 · a1b2c3d (dev)", and the same information is saved in `<file>_run_summary.json` and in "Om klarspråkningen", so every result can be traced to the code that produced it.
 
 - The version number is in the file `VERSION`; update it by hand for each release.
+- Version 1.2.5 hardens full DOCX delivery (exact HTTP 200, ZIP integrity,
+  outcome and decoded size checks; no byte-range responses), keeps published
+  complete/partial results and sanitized details for at most 24 hours from
+  publication, and allows re-download/retry on the current page without a
+  new review. Ordinary downloads do not delete results or renew expiry.
+  Original/diagnostic and log cleanup, model calls, rendering, Azure
+  authentication and workflows are unchanged. See
+  [implementation notes](IMPLEMENTATION_NOTES.md#patch-13d--release-125).
 - Version 1.2.4 adds Word-compatible footnote motivation comments in tracked
   mode. Prefer the unique stable footnote reference in the main document;
   use the safe single-reference paragraph fallback when necessary. Each
@@ -644,8 +722,9 @@ prepares Azure Login v3.1.0 (immutable upstream release using Node 24),
 with the existing system-assigned managed identity (`auth-type: IDENTITY`).
 The tenant/subscription inputs, permissions and deployment targets remain
 unchanged; there is no OIDC or client-ID migration. Webapps-deploy remains
-v3. No application Node.js toolchain is introduced. Actual dev verification
-of the upgraded login action is required before accepting patch 12.
+v3. No application Node.js toolchain is introduced. The upgraded login action passed in dev at `63cf3d6`: Azure Login resolved
+v3.1.0, used system-assigned managed identity and deployed successfully
+without the previous Node 20 deprecation warning.
 
 Release regression tests parse the workflow YAML (PyYAML is an explicit
 test dependency), check triggers, gates, artifact handoff and Azure
@@ -746,6 +825,51 @@ The prod workflow definition is updated for a future separate promotion, but
 patch 12 tests deploy only to dev. Do not push or dispatch a prod deployment.
 Record the exact successful Actions run and practical outcome before deleting
 the patch 12 feature branch.
+
+### Dev release acceptance checklist (1.2.5 / patch 13D)
+
+13D changes only BACKLOG.md, IMPLEMENTATION_NOTES.md, README.md and VERSION.
+The 13A–C runtime changes are covered by isolated Python regression and
+dependency-free JavaScript tests. Before merging and accepting dev:
+
+1. On `feature/repeat-downloads`, in the project's activated venv, run
+   `python -m pytest -q -rs` and review all skips (two Linux shell execution
+   tests are expected skips on Windows). Run
+   `node tests/test_review_outcome_gui.cjs` if Node is available. Verify
+   `git diff --check`, the four intended paths, and VERSION 1.2.5.
+2. Reuse verified practical results from 13A–C and complete any missing
+   checks: use a small non-sensitive DOCX for one review, confirm the first
+   automatic download opens in Word without repair and retains the expected
+   tracked changes/comments, and click Ladda ner igen. Confirm identical
+   downloaded bytes, no new POST /upload/ or model call, and locked settings.
+   A full successful result has no modal; partial results retain their
+   distinct filename and warning. Reload to reset the page. Optionally
+   simulate a transient connection failure after completion with DevTools
+   offline/online; the retry should fetch the same result. Do not induce real
+   API failures or change the timestamps of actual service files. Isolated
+   tests cover exact expiry, deletion failure, partial results and integrity
+   errors. The 24-hour window is not a storage-durability guarantee.
+3. Commit and push the verified release feature branch, fast-forward update
+   dev, merge the feature branch and inspect/push the resulting dev commit.
+   Keep the feature branch until dev acceptance. Do not touch prod.
+4. In the exact resulting dev Actions run check successful fresh dependency
+   installation, full pytest (including Linux shell execution; investigate
+   unexpected skips), archive/metadata, artifact download, digest/ZIP
+   verification, Azure Login v3.1.0 via system-assigned managed identity
+   without Node 20 warning, and OneDeploy to the dev slot. No workflow
+   changes are introduced by 13D.
+5. On the deployed dev service confirm HTTP 200 and `{"ok": true}` from
+   /healthz and version 1.2.5, expected full Git SHA, branch and environment
+   dev from /config and the version label. Hard reload if assets are cached.
+   Perform a non-sensitive GUI and Word review with automatic/repeat download.
+   Confirm the same bytes and no new upload when repeating; verify the original
+   failure-only modal still behaves as intended. No need to wait 24 hours
+   or intentionally break the deployed service.
+6. Record exact dev SHA, Actions run URL, test/skip counts, deployment and
+   actual health/config/GUI/Word observations. Only delete the merged feature
+   branch after these pass. Close dev acceptance in a later documentation
+   update; no deployment solely to mark the checklist. Prod promotion is a
+   separate decision.
 
 ---
 

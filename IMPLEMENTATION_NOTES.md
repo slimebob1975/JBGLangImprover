@@ -1143,3 +1143,249 @@ credentials or disabling the test/integrity gates. Only after technical and
 practical approval clean up the feature branch. Production promotion remains
 separate. Subsequent work should investigate download retry and the privacy/
 retention contract before implementing it; no change to retention here.
+
+
+### Confirmed patch 12 dev maintenance
+
+The maintainer reported full local pytest passing with VERSION 1.2.4, then
+committed the six-file patch at `249d83e6e9d57c9c67e571303349d85b911ae170`
+and merged dev at `63cf3d6f5ec1e05a2fda41f2a72141b5f373ca72`.
+[Actions run 50055989779](https://github.com/slimebob1975/JBGLangImprover/actions/runs/50055989779)
+succeeded: 619 passed, 1 skipped (individual reason not printed), 360
+subtests, 125 tracked files plus build_info.json; digest/ZIP verified,
+Azure Login v3.1.0 resolved to a641126d1b8aa4d1fa005f4f92df94a3a4c4c906,
+CLI used the existing system-assigned managed identity, OneDeploy succeeded
+on the dev slot and the Node 20 deprecation warning was absent. Runner
+2.338.2. The maintainer approved moving on; exact individual health/config
+and GUI observations were not reported. No production deployment.
+
+## Patch 13A – Harden the full-result download contract
+
+### Investigation and approved direction (2026-12-17)
+
+Preparation source matches the entire dev tree at `63cf3d6` (tree
+`c84acf065b8ef26d6f2fc1aeec99098bc93d5225`, 125 tracked files).
+The sister service at `8a6dba09fecf922991527c5f16329e791792a82c`
+retains completed results and reuses a completed job in the open page.
+Klarspråkshjälpen previously uses FileResponse with background deletion;
+local isolated synthetic tests reproduced HTTP 200 for a complete file,
+deleted after the response, and HTTP 206 for Range bytes=0-31 (32 bytes,
+not a ZIP), which also deleted the whole file. A subsequent GET failed;
+unknown jobs returned an ambiguous HTTP 200 JSON error. A server-side
+response completion is not proof of receipt or saving by the browser.
+
+The maintainer approved 24-hour result retention, no deletion on regular
+download, no application-level encryption, and the sister service's manual
+repeat-download concept. The revised plan keeps original/diagnostic immediate
+deletion and one-hour abandoned-original fallback; only completed result
+files and sanitized companions will use the 24-hour period from publication.
+Access must not renew this period. No durable result/job browser storage,
+job history, acknowledgement protocol or new modellanrop. 13A addresses
+integrity first; 13B will change the retention contract and 13C the GUI.
+
+### Implementation and regression gate
+
+- Canonical UUID4 check before resolving result paths for status/download;
+  arbitrary Windows/POSIX path components are not accepted. The existing
+  unknown-job status polling contract (202) is unchanged.
+- All Range requests (including malformed/If-Range) return fixed HTTP 400
+  before file access; no 206 download or deletion is possible through this
+  endpoint. Known failed jobs keep safe 500 review reasons, including failed
+  outcome without an error string. Pending returns 202, unavailable/invalid
+  ID/mismatched or conflicting publication 404, invalid/incomplete ZIP 500.
+  Delivery failures use a fixed error catalogue and do not claim a new review
+  failure. Rejected requests do not delete files; no paths or raw exceptions
+  in the response. Both successful and error download responses have no-store
+  and Accept-Ranges none.
+- Check the published ZIP before transfer: a regular nonempty file, unique
+  member names, nonempty [Content_Types].xml, _rels/.rels and word/document.xml,
+  no encrypted required parts, per-member CRC and unchanged size/mtime/identity
+  during validation. No extraction/XML parsing; not a full OOXML schema or
+  Word-visibility check. CRC adds local read/decompression work. FileResponse
+  still streams the validated path; a concurrent cleanup during sending may
+  interrupt it, not a guarantee of filesystem stability through delivery.
+- Only full HTTP 200, exact DOCX media type, matching complete/partial outcome,
+  no Content-Range and matching positive integer X-JBG-Result-Size vs decoded
+  blob.size trigger the browser download. This does not verify the ultimate
+  OS save. Partial review still uses HTTP 200 and distinct suffix and warning.
+  Do not display raw exceptions, response bodies or job URLs on download errors.
+  Release object URLs after a short delay, not a persistent browser retry cache.
+- 13A retains immediate deletion after successful full server response and all
+  existing one-hour cleanup settings; it does not pretend a failed transfer
+  can always be retried yet. No model, Word rendering, dependency, workflow
+  or VERSION change (1.2.4).
+
+New focused isolated tests exercise full complete and partial packages with
+and without job memory, valid/malformed ranges, no-access guards, safe error
+responses, conflicting/missing/pending/failed results, corrupted ZIP/CRC and
+I/O failure, and unchanged immediate deletion. The Node mock-DOM tests exercise
+HTTP status/media-type/outcome/size mismatch, interrupted body, correct full
+results and object URL release. Run full pytest and Node GUI tests (where
+available) before committing; use a local non-sensitive DOCX for practical
+normal download if possible. No merge to dev until 13D; retain feature branch.
+
+
+## Patch 13B – Fixed 24-hour retention of published results
+
+Preparation is based on the pushed 13A commit
+`0d317972fbba94aaf89db7ebbccba59d2bb74f26` on
+`feature/repeat-downloads`. It is one commit ahead of the previously verified
+dev tree; all nine changed blob hashes match the locally tested 13A patch.
+The maintainer reported full pytest and practical GUI success before pushing.
+
+- Publication still stages the renderer's DOCX in RESULTS_DIR, writes only
+  the sanitized companion, and atomically renames the DOCX to its distinct
+  complete/partial name. Set the staged DOCX mtime to the service clock
+  immediately before final rename, even when shutil.move preserves an older
+  renderer timestamp. Timestamp/rename failure is a publication failure and
+  triggers existing failure cleanup. Failure to save the optional companion
+  does not hide a valid result.
+- The authoritative deadline is DOCX mtime + 86400 seconds, inclusive
+  at expiry. No download/access/status operation writes or touches mtime.
+  No new manifest, document content, API key, browser storage, user history,
+  application-level encryption or model call. No workflow/dependency/renderer
+  change. VERSION remains 1.2.4.
+- Keep the 13A exact full HTTP 200 response, outcome and size headers,
+  canonical UUID4, Range rejection, package verification and safe errors.
+  Remove FileResponse's deletion callback entirely. Repeat and parallel
+  requests read the same published file and leave it (and its companion)
+  untouched. Status/download use the filesystem even after job memory is
+  pruned or lost. Check expiry before ZIP validation and again afterward;
+  reject a changed publication's identity, length or timestamp.
+- Known failed/pending jobs keep their existing safe responses; status now
+  also checks an explicit failed outcome. An expired or missing completed
+  result uses the safe unavailable delivery error rather than a new model
+  failure. Unknown status stays 202, e.g. for an unfinished job on another
+  instance. No-store applies to status as well as download. After expiry
+  no companion details are served, even if removal has not happened yet.
+- Separate result cleanup from the one-hour upload/diagnostic and 30-day log
+  cleanups. Only recognized published complete/partial paths and their
+  sanitized companion use the 24-hour result deadline. Pending, orphaned
+  companion and unrecognized files still use the one-hour fallback. The
+  companion follows the result's expiration, independent of its own mtime.
+  Conflicting complete/partial publications are never downloadable; if
+  either expires, remove the newer first so failed cleanup cannot accidentally
+  make a still-unexpired ambiguous sibling deliverable. A removed result does
+  not become deliverable through metadata. Cleanup logs use fixed messages.
+- The existing one-hour finished-job / 24-hour unfinished-job memory pruning
+  measured from creation, original/diagnostic immediate deletion (debug
+  opt-in), 10-minute cleanup timer and cleanup at upload remain. Expired files
+  are unavailable even after a deletion error; physical cleanup retries on
+  later runs. Files already published before 13B use existing mtime, rather
+  than receiving a renewed lifetime. A result can disappear earlier if
+  storage is lost; no new Azure persistence guarantee. An already-admitted
+  transfer can cross the expiry boundary or be interrupted by cleanup.
+- The current GUI still initiates the original automatic download; manual
+  re-download/retry on the current page is intentionally deferred to 13C.
+
+Regression coverage uses synthetic DOCX files and isolated mocked model
+clients. Check repeated complete and partial bytes, expiry at the exact
+boundary and after ZIP validation, memory loss/pruning, unchanged mtime,
+companion expiry tied to publication, expired files with failed deletion,
+concurrent downloads, conflict cleanup, one-hour abandoned artifacts,
+publication timestamp/rename failures and existing runtime isolation.
+For local acceptance, run full pytest; then review a non-sensitive test DOCX
+in the GUI and verify a second GET of the same job returns the same bytes,
+with no new model call or timestamp change. No merge to dev until 13D.
+
+
+## Patch 13C – Repeat and retry the same result in the current GUI
+
+Preparation uses the pushed 13B commit
+`6dc390a27ed87c3920d310c4c0cdfaf350cee62a`
+on `feature/repeat-downloads`. All seven changed blob hashes match the
+locally prepared patch, one commit ahead of 13A. Maintainer reported
+all local checks green before pushing.
+
+- Initial form submission and polling remain asynchronous and perform the
+  original automatic download when a complete/partial outcome is confirmed.
+  Only these confirmed outcomes populate a single current-result record
+  (job ID, original filename, outcome, sanitized details) in page memory.
+  Do not persist result IDs, documents or new preferences. The existing
+  API key behavior is unchanged.
+- The existing button changes from submit to type=button; after success it
+  reads Ladda ner igen, after transient delivery failure Försök ladda ner
+  igen. Reuse the same 13A full HTTP 200 / MIME / body-size / outcome
+  validation function; no upload, new model call, result regeneration,
+  persistent byte cache, or extension of the 13B expiry.
+- Disable the button and set aria-busy synchronously before every download
+  to avoid duplicate attempts, including the first automatic transfer.
+  Form settings stay locked. A separate submission guard prevents Enter,
+  duplicate submit events and new review starts after any possible job
+  start. Only an authoritative preflight rejection restores the original
+  submission state. No new retry path for failed/uncertain reviews.
+- Keep the failure-only modal design: full successful result no modal;
+  partial result shows the warning and retains the partial filename on
+  every download; retryable transfer failure shows a fixed prompt to
+  retry. Distinguish an authoritative HTTP 404 with
+  download_result_unavailable from arbitrary proxy/network errors. On the
+  authoritative response clear the result reference, disable the button
+  and explain that the result may have expired or disappeared. Polling
+  recognizes the same fixed unavailable response. No raw proxy text is
+  shown. Status requests now also explicitly request no-store.
+- No server/retention/model/renderer/dependency/workflow/VERSION change
+  (1.2.4). A reload resets page-local download state; no result history
+  or resume protocol. The existing CSS, template layout and modal remain.
+
+The dependency-free Node regression now executes the full frontend
+script with a fake DOM and mocked HTTP routes. It exercises the real
+submit and click handlers, one POST followed by repeated GETs for the
+same result, filenames, popup, busy states, duplicate clicks/submits,
+network/body/status/outcome errors, retry, authoritative vs arbitrary
+404, unavailable status, known preflight rejection and uncertain/failed
+review lock. The ordinary Python suite contains a static GUI contract
+check for environments without Node. Real native browser/Word
+behavior still needs a practical local check. Keep the feature branch
+through the 13D release gate.
+
+
+## Patch 13D – Release 1.2.5
+
+### Accepted local development and scope
+
+13D is prepared on the exact contents of the pushed 13C commit
+`792a7b11502d0abcb975455d17e0e4dff6b713ff` on
+`feature/repeat-downloads`. GitHub comparison shows it is one commit
+ahead of 13B, with all six changed blob hashes matching the locally
+prepared patch. The previous accepted dev base is `63cf3d6` (1.2.4).
+
+- 13A (`0d317972fbba94aaf89db7ebbccba59d2bb74f26`): reject partial
+  HTTP byte transfers and validate result ZIP, exact HTTP 200, review
+  outcome and expected decoded byte length. Maintainer reported local
+  full pytest and GUI success.
+- 13B (`6dc390a27ed87c3920d310c4c0cdfaf350cee62a`): remove deletion
+  after normal download; fixed expiry from published DOCX mtime, same
+  deadline for sanitized companion, no access renewal. Maintainer
+  reported all checks green following the local test instructions.
+- 13C (`792a7b11502d0abcb975455d17e0e4dff6b713ff`): initial automatic
+  delivery, manual repeat/retry on the same page, fixed unavailable
+  message and disabled button after recognized unavailable 404.
+  Maintainer reported full pytest passing and confirmed GUI testing.
+  At preparation, offline checks passed: 416 unittest cases (one native
+  Windows PowerShell test skipped), 220 direct/parametrized cases and 38
+  JavaScript fake-DOM cases. These are not counts from the maintainer's
+  real full pytest run. Exact Windows counts, separate manual partial/
+  offline-retry/expiry observations and Word build were not supplied.
+
+13D is documentation/version only (1.2.4 -> 1.2.5):
+BACKLOG.md, IMPLEMENTATION_NOTES.md, README.md and VERSION. No model,
+rendering, safety-guard, test, dependency, deployment or retention changes
+beyond 13A–C. In particular no new application-specific encryption,
+browser persistence or delivery-acknowledgement protocol. Server-side
+expiry rejects new requests after 86400 seconds; actual deletion occurs
+on the existing cleanup schedule and may lag if the service is stopped
+or deletion fails. Restart/storage loss can remove a result earlier.
+The unchanged one-hour original/diagnostic fallback and 30-day log
+policy remain.
+
+### Release gate and dev acceptance (pending)
+
+Follow the README 1.2.5 checklist before and after the merge. Run the
+full local pytest suite with skip reasons, optional Node regression,
+review the intended paths and VERSION. Reuse approved 13A–C practical
+observations and complete any missing repeat download and Word checks.
+Merge only to dev after local acceptance; check the real Linux Actions
+run including packaging/digest and Azure Login/OneDeploy, /healthz,
+/config and deployed GUI/Word repeat download. Record actual observed
+results and the exact dev SHA/run URL before deleting the feature
+branch. Production promotion is not authorized by patch 13D.
