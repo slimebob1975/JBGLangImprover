@@ -618,3 +618,99 @@ do not infer it from deployment success. No production promotion.
   scheduling, version or quality/anchor guards. Node regression cases
   include complete success with and without metadata, partial/failure,
   missing detail and both outcome-header mismatch paths.
+
+
+## Patch 10E – release 1.2.3
+
+Prepared on 2026-12-17 against the push containing 10D and 10D.1
+(`2e6861b84918348bfd11a50e455fed7419d9560e`). Root file and directory
+tree hashes matched the local working baseline across all 121 tracked
+files. This release patch changes only BACKLOG.md, README.md,
+IMPLEMENTATION_NOTES.md and VERSION (1.2.2 -> 1.2.3). No runtime
+code, prompt, quality guard, anchor, test, dependency, local-start,
+Azure workflow or identity changes are introduced in 10E.
+
+### Verification record for 10A–D and 10D.1
+
+| Patch | Commit | Maintainer verification before 10E |
+| --- | --- | --- |
+| 10A | `4344324` | Full tests reported successful after correcting the PowerShell dependency-check quoting issue. Pushed. |
+| 10B | `50fd33e` | Full pytest and normal GUI review reported successful. Pushed. |
+| 10C | `c10f117` | Full pytest and GUI review reported successful. Pushed. |
+| 10D / 10D.1 | `2e6861b` | Both test runs reported successful; practical GUI check including the failure-only modal with simulated details succeeded. Committed and pushed together. |
+
+Counts for the maintainer's patch 10 test runs were not provided in the
+conversation; the reported pass results are not a measured deployed
+service run. Offline pre-release checks of 10D.1 passed 378 unittest
+cases with one Windows-only skip; 220 existing parametrized/direct
+function cases passed on the 10D baseline using the offline SDK
+substitute. The seven independent mocked Node GUI cases passed after
+10D.1. These checks complement but do not replace the maintainer's
+full pytest suite with the real OpenAI SDK or the actual Actions runner.
+
+### Release behavior and remaining limitations
+
+- Preflight is a single metadata-only authorization/model check with a
+  ten-second deadline; success is not a guarantee of inference access,
+  remaining quota or model suitability. A restricted inference key that
+  cannot read model metadata can be rejected. Local replay does not
+  require preflight or inference.
+- Permanent authentication/model-access/quota failures stop new admitted
+  attempts and retries in both review phases. Already admitted attempts
+  can finish. Up to four application retries are allowed for transient
+  errors, with bounded backoff and applicable provider delay hints.
+  The local parallel limit does not include the optional global phase.
+  There is no new total job deadline or cancellation of in-flight calls.
+- Complete/partial/failed refers to the requested model review and
+  delivery, not proof of linguistic quality. Coverage counts reflect
+  model parts, not word fractions or the proportion of accepted or
+  rendered proposals. A valid empty proposal list is not a failure.
+  An entirely failed nonempty required local review or failed publication
+  yields no result. A partial result is always labelled and includes a
+  mandatory Word warning, even when the full About section is off.
+- The GUI displays a failure-only modal and keeps the ordinary green
+  completion line alone on normal success. Rejected preflight and unknown
+  polling status use existing inline messages. Safe detail metadata
+  survives in-memory job loss when the result companion is available;
+  missing/corrupt companion data cannot authorize publication or change
+  the authoritative complete/partial outcome. Known failed-job status
+  remains in memory; losing that status can leave an unknown job rather
+  than a terminal error. Download is not a new retryable workflow:
+  server-side removal after download remains in place.
+- The public projection contains only safe fixed messages, codes, phases
+  and validated counts. This does not claim that all diagnostics contain
+  no document data: full diagnostic retention and text logging are opt-in
+  development features, and normal service logs contain the upload filename.
+  Result and companion use the existing cleanup threshold; diagnostic
+  retention and authentication settings are unchanged beyond 10A–D.
+  Do not enable provider debug logging or use sensitive documents solely
+  to test error paths.
+- Node GUI tests exercise the actual JavaScript functions against mocked
+  DOM/HTTP, not a live browser or Azure. They are optional when Node is
+  installed; the existing full Python pytest gate still applies on both
+  environments. No new deployment-tool dependency was introduced.
+  Footnote motivation-comment display (patch 11) and the existing
+  Azure Login v2 Node runtime warning remain separate work items.
+
+### Offline verification of the 10E candidate
+
+After the documentation/version change, 378 unittest cases passed
+(including both Linux shell workflow tests), with one Windows-native
+skip. All 220 existing parametrized/direct function cases and seven
+simulated Node GUI cases passed again. These checks use the offline
+mocked SDK substitute and are not equivalent to the full maintainer
+pytest suite. The version reader reports 1.2.3. No real API call or
+Azure deployment was performed during preparation.
+
+### Release and deployment status
+
+1.2.3 is now the prepared release version on the feature branch. Final
+maintainer pytest and version/diff checks, commit/push, and merge/dev
+deployment are pending at preparation. The last technically confirmed
+dev deployment in the record is 1.2.2 (82edddc); see the 9E.1 record.
+Follow the current README dev release acceptance checklist. Record the
+actual pushed dev SHA, Actions run URL, full test/skip result, successful
+archive/digest/deployment checks, health/version and practical DOCX/GUI
+smoke-test outcome. Do not claim the 1.2.3 dev release has passed before
+these are verified; retain the feature branch pending acceptance.
+Production promotion is separate.

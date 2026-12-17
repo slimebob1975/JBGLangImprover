@@ -2,12 +2,18 @@
 
 ## Release status and next development cycles (priority order)
 
-Version 1.2.2 was successfully deployed to `dev` on 2026-12-16
-(`82edddc`, [Actions run 49829050466](https://github.com/slimebob1975/JBGLangImprover/actions/runs/49829050466)).
-The technical release checks passed. The separate practical DOCX smoke
-test outcome was not reported in the development record. The stability
-cycle was informed by comparison with the sister service JBGtranscription
-(Transkriberingshjälpen), version 1.3.0, on 2026-12-16. Keep the two
+Version 1.2.3 is prepared on
+`feature/model-preflight-and-failure-reporting` (patch 10E).
+The maintainer has verified 10A–D and 10D.1 locally, including normal
+GUI runs and the modal with simulated failures. Final 10E pytest,
+merge, dev workflow and deployed smoke-test verification are pending.
+
+The last technically verified dev deployment in this record is 1.2.2
+on 2026-12-16 (`82edddc`,
+[Actions run 49829050466](https://github.com/slimebob1975/JBGLangImprover/actions/runs/49829050466)).
+Its separate practical DOCX smoke test was not reported. The stability
+and failure-reporting cycles were informed by comparison with the
+sister service JBGtranscription (Transkriberingshjälpen). Keep the two
 codebases, application identities, deployment settings and document
 pipelines separate. Develop and test each patch on a feature branch;
 production promotion is a separate decision.
@@ -80,12 +86,11 @@ Sister-service references (do not copy application-specific changes verbatim):
 
 ### Patch 10 – Safe model preflight and honest failure reporting
 
-**High priority, after patch 9.** Klarspråkshjälpen currently exposes raw
-exception text in some log and status paths while the GUI may show only a
-generic error. Failed model calls can also look like a review with no
-proposals. Distinguish the success of the requested review from successful
-technical rendering of a document, while keeping the local/global pipelines
-and document-integrity checks unchanged.
+**Status:** implementation and maintainer verification of 10A–D/10D.1
+complete. Prepare release 1.2.3 in 10E without further runtime changes.
+The cycle distinguishes model-access and runtime failures from genuinely
+empty proposal lists and successful technical delivery, while preserving
+the local/global document-integrity checks.
 
 - [x] **10A – Safe upload preflight** (`4344324`, maintainer tested and pushed). Validate file/request settings and check the API key and selected model at upload before
   persisting the upload in the service runtime directories or creating a job. Use a short,
@@ -103,11 +108,10 @@ and document-integrity checks unchanged.
   Implemented in 10B: shared fixed-code catalogue (10A upload contract
   unchanged), structured local/global failures, sanitized progress, status,
   reports and error logs, and invalid/empty/refused/truncated response
-  detection. Until 10C implements honest partial outcomes, a local
-  failure blocks result publication; independently accepted proposals
-  remain in the explicitly retained diagnostics. Optional global failures
-  still allow a valid local result. Result-write or publication failures
-  are failed jobs. Maintainer pytest and GUI verification passed.
+  detection. The interim 10B rule blocked publication on a local failure;
+  10C supersedes it with explicitly labelled partial results. A failed
+  result write or publication remains a failed job. Maintainer pytest
+  and GUI verification passed.
 - [x] **10C – Honest review completion and scheduling** (`c10f117`, maintainer tested in pytest and GUI, pushed). Adapt permanent-error handling to the parallel local chunks and optional global review.
   Stop scheduling unnecessary work after authentication, model-access or quota failures and
   avoid repeatedly retrying permanent failures; explicitly handle already in-flight requests.
@@ -124,7 +128,7 @@ and document-integrity checks unchanged.
   Word notice; all-failed nonempty local reviews and publication failures
   yield no download. Detailed user-facing reasons and coverage remain for
   10D. Maintainer pytest and GUI verification passed.
-- [ ] **10D – Visible review outcomes and regression tests.** Show the safe reason and review completeness in the GUI, `_run_summary.json` and "Om
+- [x] **10D – Visible review outcomes and regression tests** (`2e6861b`, includes 10D.1). Show the safe reason and review completeness in the GUI, `_run_summary.json` and "Om
   klarspråkningen" when included. Preserve successful partial results only when their
   limitations are made explicit; a result-write failure is a failed job. Test
   missing/invalid/restricted keys, model access, quota, transient failures, parallel
@@ -141,9 +145,26 @@ and document-integrity checks unchanged.
   and GUI verification passed for 10D. Follow-up 10D.1 replaces the
   always-visible details panel with a modal only for incomplete/failed
   reviews or failed downloads; normal success remains compact.
-  Maintainer verification of the follow-up pending.
-
-- [ ] **10E – Release documentation and version bump.** Complete regression and dev verification; record remaining limitations before promotion.
+  The maintainer verified the follow-up and opened the modal using
+  simulated details in the browser; 10D and 10D.1 were committed together
+  and pushed as `2e6861b`.
+- [x] **10E – Release documentation and VERSION 1.2.3 (prepared).**
+  Update the version, release notes, verification record and dev acceptance
+  checklist. No application, test, dependency, startup or workflow changes.
+- [ ] **10E – Local release gate.** Maintainer full pytest, skip review,
+  optional Node GUI test, version/diff check, commit and push.
+- [ ] **10E – Technical dev release acceptance.** Merge the tested feature
+  branch into updated dev and verify the actual Actions run: full Linux
+  pytest, commit-based ZIP and artifact/digest checks, managed-identity
+  authentication and deployment to the intended dev slot. Record actual
+  run link, test/skip results and deployed SHA.
+- [ ] **10E – Practical dev smoke test.** Check health, version/build
+  metadata, a non-sensitive DOCX review/download (local and global,
+  tracked changes with existing anchors), the optional Word report and
+  normal compact GUI. Open the failure-only modal with simulated details
+  if desired without causing real API failures. Record the outcome before
+  closing the cycle or considering production. Keep the feature branch
+  until technical and practical dev verification are complete.
 
 Sister-service references: [model/key preflight (16 Dec)](https://github.com/slimebob1975/JBGtranscription/commit/3c9c23fa97f0de77f67e805f8f59da4822001968) and [safe error classification and partial results (16 Dec)](https://github.com/slimebob1975/JBGtranscription/commit/6c8dad501e81d431620b3879a0e0b3cc0ecde2c2).
 

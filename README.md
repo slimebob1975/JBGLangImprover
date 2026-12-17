@@ -347,7 +347,7 @@ When enabled, a section is added last in the document, on a new page:
 
 The section follows the same rules in every document: it is placed after all existing content, has an unnumbered heading in a heading style taken from the document (numbering is switched off if the style is numbered; bold text if the document has no heading styles), and in tracked mode it is one tracked insertion, so rejecting it restores the original document exactly. A hidden bookmark marks it, so a new run skips and replaces it instead of adding a second one.
 
-When the section is off but LIX is on, LIX is added as a comment on the document's title instead (the first paragraph in the Title style, otherwise the first body paragraph with text).
+When the section is off but LIX is on, LIX is added as a comment on the document's title instead (the first paragraph in the Title style, otherwise the first body paragraph with text). A partial result still includes the mandatory minimal warning described above, even when the optional full section is off.
 
 ---
 
@@ -457,6 +457,15 @@ Model calls use the bounded application-owned transient retry policy and shared 
 The page shows the version under the title, e.g. "Version 1.0.0 · a1b2c3d (dev)", and the same information is saved in `<file>_run_summary.json` and in "Om klarspråkningen", so every result can be traced to the code that produced it.
 
 - The version number is in the file `VERSION`; update it by hand for each release.
+- Version 1.2.3 adds a metadata-only model/key check at upload,
+  safe runtime error classification, bounded per-call transient retries
+  and a shared stop signal across local/global review on permanent errors.
+  Explicit complete, partial and failed outcomes distinguish valid empty
+  results from failed reviews. Partial Word results always include a
+  warning; safe coverage and reasons are available in the diagnostic
+  summary, optional Word report and failure-only GUI modal. Existing
+  document-integrity and deployment gates are unchanged. See
+  [implementation notes](IMPLEMENTATION_NOTES.md#patch-10e--release-123).
 - Version 1.2.2 is a release-stability update: isolated regression tests,
   fail-closed local startup, mandatory CI tests, commit-based release ZIPs
   and verified artifact handoff, with selective GitHub Actions upgrades.
@@ -631,12 +640,14 @@ isolation tests run on both platforms. Neither test deploys, installs dependenci
 starts the actual service. Verify the real Actions/Azure run on dev
 before promoting to prod.
 
-### Dev release acceptance checklist (1.2.2 / patch 9E)
+### Dev release acceptance checklist (1.2.3 / patch 10E)
 
 1. In the project's venv, run `python -m pytest -q -rs` on the release
    branch, review the results and skip reasons, and check `git diff --check`.
-   Confirm `VERSION` is 1.2.2 and only the intended release changes are
-   present. Commit and push the feature branch.
+   Confirm `VERSION` is 1.2.3 and only the four intended documentation/
+   version files were changed by 10E. If Node.js is available, also run
+   `node tests/test_review_outcome_gui.cjs`; this dependency-free simulated
+   GUI check is not a new CI requirement. Commit and push the feature branch.
 2. Update `dev` from its remote with a fast-forward-only pull. Merge the
    tested feature branch, review the resulting commit and push `dev`
    to trigger the dev workflow. Do not push or merge `prod`.
@@ -648,27 +659,37 @@ before promoting to prod.
    investigate before retrying or promoting.
 4. Open the deployed dev service. Check `GET /healthz` returns HTTP 200
    and `{"ok": true}`. In `GET /config`, verify the `version` object's
-   `version`, `commit`, `branch` and `environment` match 1.2.2, the
+   `version`, `commit`, `branch` and `environment` match 1.2.3, the
    deployed Git SHA and dev. The version label below the GUI title must
-   agree (version, short commit and dev).
+   agree (version, short commit and dev). Reload the page if assets are cached.
 5. With an authorized model/key, process a small non-sensitive DOCX
-   (preferably with body text and a footnote), using tracked changes
-   and motivations; check normal progress, successful download,
-   readable Word output and intact footnote references/numbering. If
-   included, check the program version in "Om klarspråkningen" and the
-   run summary. This is a functional smoke test, not a new linguistic
-   quality measurement or a full regression run.
-6. Record the dev commit, Actions run URL, test/skip results and smoke-test
-   outcome. Only after these checks pass clean up the merged feature
-   branch. Close the pending dev acceptance item in the next documentation
-   update; do not trigger another deployment solely to tick that item.
+   (preferably with body text and a footnote), using tracked changes,
+   motivations, global review and the optional About section. Check normal
+   progress, successful download with the ordinary green status and no
+   modal, readable Word output and intact footnote references/numbering.
+   Check the program version and review coverage in the Word report.
+   With diagnostic retention explicitly enabled only in an authorized test
+   environment, the summary should agree. This is a functional smoke test,
+   not a new linguistic quality measurement or a full regression run.
+6. Optionally preview the partial/failure-only modal via the browser console
+   in an isolated test page using simulated details, for example
+   `showReviewDetails(null, "failed", {message: "Simulerat fel – endast för test."})`.
+   Confirm that it closes with Stäng/Escape. This exercises the presentation
+   only; the automated mocked tests cover runtime failures and publication.
+   Do not intentionally exhaust real quota or send confidential documents.
+7. Record the dev commit, Actions run URL, test/skip results and smoke-test
+   outcome. Only after these checks pass clean up the merged feature branch.
+   Close the pending dev acceptance items in the next documentation update;
+   do not trigger another deployment solely to tick those items.
    Production promotion requires a separate decision.
 
-The 9E patch changes only release documentation and `VERSION`.
-The first dev build at `bc3c90e` stopped at the Linux workflow regression
-tests before packaging/deployment; 9E.1 corrects the test harness without
-changing the workflow gates, application or 1.2.2 version. Dev acceptance
-remains pending until the corrected run and smoke test pass.
+Patch 10E changes only release documentation and `VERSION`. At preparation,
+the maintainer had verified 10A–D and 10D.1 locally; dev deployment of 1.2.3
+had not yet been performed. The prior 1.2.2 corrected technical dev run
+(`82edddc`) succeeded after the 9E.1 Linux fixture correction. Its separate
+practical smoke-test outcome was not recorded. The Azure Login v2 Node
+runtime warning remains a separate backlog item; 10E does not change
+authentication or workflow versions.
 
 ---
 
