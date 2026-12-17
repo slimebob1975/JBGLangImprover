@@ -743,3 +743,138 @@ SDK upgrades and transitive resolution can still change, and should
 be separately tested before a new release. No production deployment
 or authentication change is part of 10E.1. Continue patch 11 only from
 the corrected dev base.
+
+### Confirmed 10E.1 technical deployment
+
+The maintainer reported the fresh Windows venv installation, pip check
+and full pytest gate passed (exact fresh environment package versions
+and test counts were not provided). For comparison, the existing
+Windows environment used OpenAI 2.16.0, HTTPX 0.28.1, FastAPI 0.128.1
+and Starlette 0.50.0.
+
+[Dev run 50024962460](https://github.com/slimebob1975/JBGLangImprover/actions/runs/50024962460)
+completed successfully for commit `f83131a5be07677c93766ec4ed693cf0faa7d06c`.
+The fresh Linux venv installed OpenAI 3.72.0, HTTPX 0.29.0, HTTPX2
+2.18.1, FastAPI 0.168.1, Starlette 1.10.0 and bayoo-docx 0.2.20.
+Pytest: 598 passed, 1 skipped, 330 subtests passed. The one skip is
+consistent with the expected Windows-native test; the CI command did
+not print the individual skip reason. The build packaged 121 tracked
+files plus build_info.json; upload/download, digest and ZIP integrity
+checks passed. Azure CLI logged in using system-assigned managed
+identity; OneDeploy reported successful deployment to the dev slot.
+The Node 20 runtime deprecation warning for azure/login@v2 persists
+(the action ran on Node 24); the authentication/action upgrade remains
+a separate maintenance task. The workflow did not itself perform a live
+health/version or real Word GUI smoke check; keep practical dev acceptance
+pending until the maintainer reports it. Do not equate mocked SDK tests
+or a successful package deploy with an actual inference request.
+
+## Patch 11A – Word footnote-comment compatibility probe
+
+### Diagnosis
+
+The current CommentsRenderer uses the applied revision ID and host part
+to put a comment range start, end and reference in the footnote itself,
+while the comment definition lives in word/comments.xml. A successful
+CommentRenderResult is a statement about XML serialization, not Word UI
+visibility. Patch 8B fixed source coordinates for tracked revisions; it
+does not change Word's support for comments in different stories.
+
+Microsoft documents that Word ignores commentReference and
+commentRangeStart in footnotes, headers, footers, text boxes and endnotes
+even though the OOXML standard permits them:
+
+- [commentReference (MS-OI29500 §2.1.316)](https://learn.microsoft.com/en-us/openspecs/office_standards/ms-oi29500/84a35ef3-9c12-4b59-ab4c-4a88f520d06c)
+- [commentRangeStart (MS-OI29500 §2.1.315)](https://learn.microsoft.com/en-us/openspecs/office_standards/ms-oi29500/64b95366-980f-4c75-9519-b745345ded9a)
+
+This is strong evidence for an application compatibility limit rather
+than missing XML anchors. Do not try to repair the problem by weakening
+the original tracked-change guards or copying the reference into a new
+run. The two candidate placements below are experiments only. Word
+must confirm them before changing the production renderer.
+
+### Reproduce offline and inspect in Word
+
+Generate the four synthetic files from the repository root in the active
+project environment (no API key or service startup needed):
+
+```powershell
+$ProbeDir = Join-Path $env:TEMP ("JBG-footnote-probe-" + (Get-Date -Format "yyyyMMdd-HHmmss"))
+python -m scripts.footnote_comment_probe --output-dir $ProbeDir
+Invoke-Item $ProbeDir
+```
+
+The target directory must not already exist. The script does not read
+user documents or overwrite existing probes. All changes are fixed
+proposals using the actual planner and word-level tracked renderer. The
+first candidate runs the current motivation-comment renderer unchanged;
+the two alternatives attach experiment-only comments in the document
+part. All three have the same revisions, two uniquely referenced notes
+in one paragraph (XML IDs 7 and 19; not their displayed note numbers),
+one pre-existing body comment, one normal body motivation, and a
+deliberate negative control on unchanged footnote text. The labels 00
+through 04 identify comments, not displayed footnote numbers.
+
+| File | Expected anchor in XML | Why |
+| --- | --- | --- |
+| 00-original.docx | Existing body comment 00 | Verify the source opens with two footnotes. |
+| 01-current.docx | 00, 01 in body; 02, 03 beside footnote revisions; 04 on unchanged footnote text | Current behaviour and negative control independent of revisions. |
+| 02-reference.docx | 00–03 in body (02 and 03 around their own standalone note-reference runs); 04 in footnote | Test precise reference-marker anchor without changing the marker. |
+| 03-paragraph.docx | 00–03 in body (02 and 03 around the referring paragraph); 04 in footnote | Test broad body paragraph anchor, including multiple notes on one paragraph. |
+
+The probe prints an XML inventory and verifies one start, end and
+reference in the same part for each definition. The companion tests
+also check package relationships/content types, exact before/after
+revision views, unchanged marker offsets and XML IDs, existing comment
+preservation, identical revision-bearing XML in the three results
+apart from generated comment markup, and refusal to overwrite output.
+This is not a full OOXML schema validator or Word layout engine.
+
+Manual gate (desktop Word; report exact product/version/build from
+File > Account > About Word; record if only one version is available):
+
+1. Open 00-original. Confirm two numbered footnotes and the existing
+   comment 00. Note any repair prompt; if the original does not open
+   normally, stop and report that before comparing variants.
+2. Open each result separately, set Review > All Markup, show both
+   revisions and comments (including all reviewers), and open the
+   Comments pane. Do not use Print Layout alone as evidence of a
+   missing comment. Record which of 00–04 are visible, whether Word
+   prompts to repair the file, and whether selecting 02/03 highlights
+   the intended note reference or paragraph. In the current output
+   the predicted visible comments are 00/01 only; in each alternative
+   the predicted visible comments are 00–03. The deliberate negative
+   control 04 is expected to remain invisible in all three outputs.
+3. For each alternative, check that the existing 00 and ordinary 01
+   still appear, both footnote changes remain visibly tracked, both
+   notes still have their original displayed numbering, and the two
+   motivations can be told apart by their explicit Before/After text.
+4. Save separate copies of each result. Accept all changes in one
+   copy and reject all in the other, without deleting comments.
+   Check the two notes and their references before and after each
+   operation, save/reopen, and check if comments (particularly 02/03
+   in the candidates) remain usable. Never overwrite the original
+   probe files or conflate accepting revisions with deleting comments.
+   The text should be the original or revised wording below; compare
+   the attachment points as well.
+5. Report observations for every variant (a screenshot and, if useful,
+   a saved/reopened synthetic copy can help). No real document data
+   is needed. A Word repair prompt, lost notes or changed reference
+   position disqualifies a candidate. If the narrower marker-run
+   candidate is usable, prefer it; otherwise assess the broader
+   clearly labelled paragraph anchor. If neither is usable, investigate
+   further rather than deploying one.
+
+| Location | Reject all | Accept all |
+| --- | --- | --- |
+| Body | Vi ska genomföra en omfattande granskning. | Vi ska göra en omfattande granskning. |
+| First note | Vi erhöll informationen i går. | Vi fick informationen i går. |
+| Second note | Beslutet delgavs därefter. | Därefter fick de beslutet. |
+
+The last sentence in the second note remains unchanged. This gate
+tests actual behaviour, not just XML. Neither candidate is wired
+into production and VERSION remains 1.2.3. The next implementation
+must be tested against missing, ambiguous or revision-wrapped
+references and applicable existing structural guards; the fixture
+script is intentionally not a general-purpose fallback. Other Word
+stories mentioned in the Microsoft notes are out of scope here.
