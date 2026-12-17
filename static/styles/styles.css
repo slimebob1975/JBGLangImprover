@@ -263,6 +263,11 @@ form button:disabled:hover {
     color: #c62828; /* red */
 }
 
+.status-warning {
+    color: #805100;
+    font-weight: 600;
+}
+
 .status-info {
     /* color: #1565c0; */ /* Tidigare */
     color: #005293; /* anpassat till IAF-blå */

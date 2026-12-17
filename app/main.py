@@ -326,7 +326,7 @@ async def upload_file(
     # Generate job ID and paths
     job_id = str(uuid.uuid4())
     input_path = os.path.join(UPLOAD_DIR, job_id + "_" + file.filename)
-    output_path = os.path.join(RESULTS_DIR, f"{job_id}.result.docx")
+    output_path, partial_path, pending_path = result_paths(job_id)
     log_path = os.path.join(LOG_DIR, f"{job_id}.log")
 
     # Do not publish a job until persistence and logger setup have succeeded.
@@ -389,7 +389,14 @@ async def upload_file(
             )
             result = improver.run()
             try:
-                shutil.move(result, output_path)
+                outcome = improver.run_summary.review_outcome
+                if outcome not in ("complete", "partial"):
+                    raise ValueError("Invalid completed review outcome")
+                # Stage in the results directory, then rename atomically. A
+                # crash during a cross-filesystem move cannot publish a file.
+                published_path = partial_path if outcome == "partial" else output_path
+                shutil.move(result, pending_path)
+                os.replace(pending_path, published_path)
             except Exception:
                 failure = ReviewFailure("result_write_failed", "job", "result")
                 improver.mark_delivery_failure(failure)
@@ -397,18 +404,16 @@ async def upload_file(
 
             job = jobs_lang.get(job_id)
             if job is not None:
-                job["done"] = True
-                if not job.get("status"):
-                    job["status"] = "✅ Språkgranskning klar."
-                job["error"] = None
+                job.update(done=True, outcome=outcome, status=completed_message(outcome),
+                           error=None, error_code=None)
 
         except Exception as exc:
             failure = as_review_failure(exc, "job", "pipeline")
             failure.log(logger)
             # Never serve a partial/stale result for a known failed job.
-            delete_files([output_path], logger)
+            delete_files([output_path, partial_path, pending_path], logger)
             job = jobs_lang.setdefault(job_id, {"created_at": time.time()})
-            job.update(done=True, error=failure.message, error_code=failure.code,
+            job.update(done=True, outcome="failed", error=failure.message, error_code=failure.code,
                        status=failure.message)
         finally:
             # Uppladdningen och diagnostikfilerna (strukturfilen innehåller hela
@@ -437,55 +442,55 @@ def failed_status(code):
         code = "review_failed"
     message = REVIEW_FAILURES[code][1]
     return JSONResponse(
-        {"done": True, "status": message, "error": message, "error_code": code},
+        {"done": True, "outcome": "failed", "status": message, "error": message, "error_code": code},
         status_code=500,
     )
 
 
+def result_paths(job_id):
+    return (
+        os.path.join(RESULTS_DIR, f"{job_id}.result.docx"),
+        os.path.join(RESULTS_DIR, f"{job_id}.partial.result.docx"),
+        os.path.join(RESULTS_DIR, f"{job_id}.pending"),
+    )
+
+
+def published_result(job_id):
+    complete, partial, _ = result_paths(job_id)
+    if os.path.isfile(complete) and os.path.isfile(partial):
+        return None, None  # conflicting outcome: fail closed
+    if os.path.isfile(partial):
+        return partial, "partial"
+    if os.path.isfile(complete):
+        return complete, "complete"
+    return None, None
+
+
+def completed_message(outcome):
+    return ("Delvis granskning klar. Alla delar kunde inte granskas."
+            if outcome == "partial" else "Språkgranskning klar.")
+
+
 @app.get("/status/{job_id}")
 def check_status(job_id: str):
-    output_path = os.path.join(RESULTS_DIR, f"{job_id}.result.docx")
     job = jobs_lang.get(job_id)
-
-    # If we know about the job, use that as source of truth
     if job is not None:
-        # Error recorded
         if job.get("error") or job.get("error_code"):
             return failed_status(job.get("error_code"))
-
-        # Not done yet
         if not job.get("done"):
             return JSONResponse(
-                {
-                    "done": False,
-                    "status": job.get("status") or "🔄 Bearbetar dokument...",
-                },
+                {"done": False, "status": job.get("status") or "Bearbetar dokument..."},
                 status_code=202,
             )
 
-        # Done according to job state → we expect file to exist
-        if not os.path.exists(output_path):
-            return failed_status("result_file_missing")
-
-        return {
-            "done": True,
-            "status": job.get("status") or "Språkgranskning klar.",
-        }
-
-    # If job is not in memory (e.g. another instance), fall back to file existence
-
-    if os.path.exists(output_path):
-        return {
-            "done": True,
-            "status": "Språkgranskning klar.",
-        }
-
-    # No job and no file: assume processing (or very early state)
+    output_path, outcome = published_result(job_id)
+    if output_path and (job is None or job.get("outcome", outcome) == outcome):
+        return {"done": True, "outcome": outcome, "status": completed_message(outcome)}
+    if job is not None:
+        return failed_status("result_file_missing")
+    # Keep the existing unknown-job polling contract (may be another instance).
     return JSONResponse(
-        {
-            "done": False,
-            "status": "🔄 Bearbetar dokument...",
-        },
+        {"done": False, "status": "Bearbetar dokument..."},
         status_code=202,
     )
 
@@ -493,21 +498,26 @@ def check_status(job_id: str):
 @app.get("/download/{job_id}")
 def download_result(job_id: str):
     job = jobs_lang.get(job_id)
-    if job is not None and (job.get("error") or job.get("error_code")):
-        return failed_status(job.get("error_code"))
-    output_path = os.path.join(RESULTS_DIR, f"{job_id}.result.docx")
-    if not os.path.exists(output_path):
-        if job is not None and job.get("done"):
+    if job is not None:
+        if job.get("error") or job.get("error_code"):
+            return failed_status(job.get("error_code"))
+        if not job.get("done"):
+            return JSONResponse({"error": "Result not found yet"}, status_code=202)
+    output_path, outcome = published_result(job_id)
+    if not output_path or (job is not None and job.get("outcome", outcome) != outcome):
+        if job is not None:
             return failed_status("result_file_missing")
         return {"error": "Result not found yet"}
-    # Resultatet tas bort när det har skickats; en timme är reservgränsen för
-    # resultat som aldrig hämtas (se run_cleanup).
+
+    filename = f"{job_id}.partial.docx" if outcome == "partial" else f"{job_id}.docx"
     return FileResponse(
         path=output_path,
-        filename=f"{job_id}.docx",
+        filename=filename,
+        headers={"X-JBG-Review-Outcome": outcome},
         media_type="application/vnd.openxmlformats-officedocument.wordprocessingml.document",
         background=BackgroundTask(delete_files, [output_path], cleanup_logger),
     )
+
 
 @app.get("/healthz")
 def healthz():

@@ -205,7 +205,9 @@ def _global_blocks(summary: dict) -> list[AboutBlock]:
     global_findings = summary.get("global_findings") or {}
     accepted = global_findings.get("accepted") or 0
     title = _table_title("Iakttagelser från den globala granskningen")
-    if global_findings.get("errors") and not accepted:
+    coverage = global_findings.get("coverage") or {}
+    incomplete = global_findings.get("errors") or coverage.get("completed", 0) < coverage.get("planned", 0)
+    if incomplete and not accepted and not coverage.get("completed"):
         return [title, AboutBlock("paragraph", [("Den globala granskningen kunde inte genomföras.", False)])]
     rows = [["Kategori", "Antal"]]
     for category, count in (global_findings.get("by_category") or {}).items():
@@ -246,6 +248,27 @@ def _readability_blocks(readability: dict) -> list[AboutBlock]:
     ]
 
 
+def partial_review_blocks(summary: dict, *, heading=False) -> list[AboutBlock]:
+    """Minimal warning that must accompany any published incomplete review."""
+    if summary.get("review_outcome") != "partial":
+        return []
+    blocks = [AboutBlock("heading", [(ABOUT_HEADING, False)])] if heading else []
+    blocks.append(AboutBlock("paragraph", [
+        ("DELVIS GRANSKAT – ", True),
+        ("Språkgranskningen kunde inte slutföras. Uteblivna förslag betyder inte att texten är felfri. "
+         "Bedöm även de delar som inte granskades.", False),
+    ]))
+    global_findings = summary.get("global_findings") or {}
+    for label, coverage in (("Lokal granskning", summary.get("local_review") or {}),
+                            ("Global granskning", global_findings.get("coverage") or {})):
+        if coverage.get("completed", 0) < coverage.get("planned", 0):
+            blocks.append(_item(label, f"{coverage['completed']} av {coverage['planned']} delar granskade. "
+                                f"{coverage['failed']} misslyckades, {coverage['skipped']} hoppades över."))
+    if global_findings.get("errors") and not global_findings.get("coverage"):
+        blocks.append(_item("Global granskning", "Kunde inte slutföras."))
+    return blocks
+
+
 def build_about_section_blocks(summary: dict, tracked: bool) -> list[AboutBlock]:
     """
     Bygger avsnittets innehåll från RunSummary.to_dict() (med usage ifylld).
@@ -253,6 +276,7 @@ def build_about_section_blocks(summary: dict, tracked: bool) -> list[AboutBlock]
     Avsnittet slutar alltid med ett stycke (där bokmärket slutar).
     """
     blocks = [AboutBlock("heading", [(ABOUT_HEADING, False)])]
+    blocks.extend(partial_review_blocks(summary))
     blocks.append(AboutBlock("paragraph", [(
         "Det här dokumentet har granskats med en klarspråkningstjänst. "
         "Förslagen till ändringar har tagits fram av en AI-språkmodell.",

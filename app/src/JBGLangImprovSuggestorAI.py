@@ -10,10 +10,11 @@ import logging
 from dataclasses import asdict, dataclass, field, replace
 from typing import Optional, Literal, Any
 
-from concurrent.futures import ThreadPoolExecutor, as_completed
+from concurrent.futures import ThreadPoolExecutor, wait, FIRST_COMPLETED
 
 try:
-    from app.src.JBGModelClient import create_openai_client, max_parallel_model_calls
+    from app.src.JBGModelClient import (create_openai_client, max_parallel_model_calls,
+                                     ReviewControl, ReviewParts, ReviewSkipped)
     from app.src.JBGReviewFailures import (ReviewFailed, ReviewFailure, as_review_failure,
                                                model_credentials_failure, response_text)
     from app.src.JBGDataRetention import loggable_text
@@ -22,7 +23,8 @@ try:
     from app.src.JBGIndependentCorrections import independent_corrections
     from app.src.JBGTextAnchors import locate_span, unique_exact_span, unique_normalized_span
 except ModuleNotFoundError:
-    from JBGModelClient import create_openai_client, max_parallel_model_calls
+    from JBGModelClient import (create_openai_client, max_parallel_model_calls,
+                                     ReviewControl, ReviewParts, ReviewSkipped)
     from JBGReviewFailures import (ReviewFailed, ReviewFailure, as_review_failure,
                                                model_credentials_failure, response_text)
     from JBGDataRetention import loggable_text
@@ -319,6 +321,7 @@ class JBGLangImprovSuggestorAI:
         usage_tracker=None,
         usage_phase="local",
         assess_changes=False,
+        review_control=None,
     ):
         self.api_key = api_key
         self.model = model
@@ -338,6 +341,9 @@ class JBGLangImprovSuggestorAI:
         self.validated_suggestions: list[SuggestedChange] = []
         self.filtered_review: list[FilteredSuggestion] = []
         self.review_failures: list[ReviewFailure] = []
+        self._owns_review_control = review_control is None
+        self.review_control = review_control if review_control is not None else ReviewControl()
+        self.review_parts = ReviewParts()
 
         self.quality_filter = quality_filter or SuggestionQualityFilter(logger=self.logger)
 
@@ -424,6 +430,8 @@ class JBGLangImprovSuggestorAI:
         failure = model_credentials_failure(self.api_key, self.model, "local")
         if failure is not None:
             self.review_failures.append(failure)
+            self.review_control.stop_on(failure)
+            self.review_parts.skip_pending()
             failure.log(self.logger)
             raise ReviewFailed(failure)
         try:
@@ -431,10 +439,15 @@ class JBGLangImprovSuggestorAI:
         except Exception as exc:
             failure = as_review_failure(exc, "local", "client")
             self.review_failures.append(failure)
+            self.review_control.stop_on(failure)
+            self.review_parts.skip_pending()
             failure.log(self.logger)
             raise ReviewFailed(failure) from None
 
     def _reset_review(self):
+        if self._owns_review_control:
+            self.review_control = ReviewControl()
+        self.review_parts = ReviewParts()
         self.review_failures = []
         self.json_suggestions = None
         self.validated_suggestions = []
@@ -445,6 +458,14 @@ class JBGLangImprovSuggestorAI:
         self._reset_review()
         self.logger.info("Prompt policy loaded (content omitted)")
 
+        payload = self._reviewable_payload(self.json_structured_document.get("elements", []))
+        if not payload:
+            self.json_suggestions = []
+            return
+        self.review_parts = ReviewParts({1})
+        if self.review_control.stopped_by is not None:
+            self.review_parts.skip_pending()
+            raise ReviewFailed(self.review_control.stopped_by)
         client = self._create_review_client()
         messages = [
             {"role": "system", "content": self.policy_prompt},
@@ -455,8 +476,12 @@ class JBGLangImprovSuggestorAI:
         ]
 
         try:
-            raw_text = self._call_model(client, messages)
+            raw_text = self._call_model(client, messages, part=1)
+        except ReviewSkipped as exc:
+            self.review_parts.mark(1, "skipped")
+            raise ReviewFailed(exc.failure) from None
         except Exception as exc:
+            self.review_parts.mark(1, "failed")
             failure = as_review_failure(exc, "local", "request", 1)
             self.review_failures.append(failure)
             failure.log(self.logger)
@@ -470,8 +495,10 @@ class JBGLangImprovSuggestorAI:
             self.json_suggestions = parsed
             self.validated_suggestions = accepted
             self.filtered_review = reviewed
+            self.review_parts.mark(1, "completed")
 
         except Exception as exc:
+            self.review_parts.mark(1, "failed")
             failure = as_review_failure(exc, "local", "response", 1)
             self.review_failures.append(failure)
             failure.log(self.logger)
@@ -482,7 +509,6 @@ class JBGLangImprovSuggestorAI:
         self._reset_review()
         self._report("Promptpolicyn laddad. Förbereder API-anrop...")
 
-        client = self._create_review_client()
         system_msg = {"role": "system", "content": self.policy_prompt}
         structure = self.json_structured_document
 
@@ -492,6 +518,18 @@ class JBGLangImprovSuggestorAI:
         elements = structure["elements"]
         chunks = self._chunk_elements(elements, max_tokens_per_call=max_tokens_per_call)
         num_chunks = len(chunks)
+        self.review_parts = ReviewParts({
+            i for i, chunk in enumerate(chunks, 1) if any((e.get("text") or "").strip() for e in chunk)
+        })
+        if not self.review_parts.planned:
+            self.json_suggestions = []
+            self._report("Inga textdelar behöver lokal språkgranskning.")
+            return
+        if self.review_control.stopped_by is not None:
+            self.review_parts.skip_pending()
+            self.json_suggestions = []
+            return
+        client = self._create_review_client()
 
         self._report(
             "Skickar dokumentet till språkmodellen i ett anrop."
@@ -502,22 +540,28 @@ class JBGLangImprovSuggestorAI:
         all_raw_suggestions: list[dict[str, Any]] = []
         all_validated: list[SuggestedChange] = []
 
-        # 1. Modellanropen körs parallellt (högst max_parallel_model_calls() åt
-        #    gången). OpenAI-biblioteket försöker själv igen vid hastighets-
-        #    begränsning och tillfälliga fel (se JBGModelClient).
+        # 1. Run a bounded rolling set of futures, with shared admission and
+        #    interruptible retries in JBGModelClient.
         raw_texts = self._call_model_for_chunks(client, system_msg, chunks)
 
         # 2. Svaren tolkas och valideras i delarnas ordning, i samma tråd som
         #    tidigare, så att förslagen kommer i samma ordning som vid anrop i följd.
         for i, raw_text in enumerate(raw_texts, start=1):
+            if i not in self.review_parts.planned:
+                continue   # empty chunks do not count as successful API reviews
             if raw_text is None:
-                continue   # anropet misslyckades; felet är redan rapporterat
+                if i not in self.review_parts.outcomes:
+                    self.review_parts.mark(i, "failed")
+                    self.review_failures.append(ReviewFailure("model_response_invalid", "local", "response", i))
+                continue
             try:
                 parsed = self._parse_model_response(raw_text)
                 validated = self._postprocess_suggestions(parsed)
                 all_raw_suggestions.extend(parsed)
                 all_validated.extend(validated)
+                self.review_parts.mark(i, "completed")
             except Exception as exc:
+                self.review_parts.mark(i, "failed")
                 failure = as_review_failure(exc, "local", "response", i)
                 self.review_failures.append(failure)
                 failure.log(self.logger)
@@ -530,11 +574,11 @@ class JBGLangImprovSuggestorAI:
         self.validated_suggestions = accepted
         self.filtered_review = reviewed
 
-        # Keep independent successes for diagnostics. A job must handle the
-        # recorded failures explicitly, not infer completion from an empty list.
         self.review_failures.sort(key=lambda failure: failure.part or 0)
-        if self.review_failures:
-            self._report(f"Den lokala granskningen har {len(self.review_failures)} misslyckade delar.")
+        parts = self.review_parts.summary()
+        if parts["failed"] or parts["skipped"]:
+            self._report(f"Lokal granskning: {parts['completed']} av {parts['planned']} delar granskade; "
+                         f"{parts['failed']} misslyckade och {parts['skipped']} inte granskade.")
         else:
             self._report("Alla AI-förslag är genererade, validerade och filtrerade.")
 
@@ -624,40 +668,56 @@ class JBGLangImprovSuggestorAI:
             reviewed.extend(child_rows)
 
     def _call_model_for_chunks(self, client, system_msg, chunks) -> list[Optional[str]]:
-        """
-        Skickar en fråga per del, högst max_parallel_model_calls() samtidigt.
-        Returnerar svaren i delarnas ordning; None för ett anrop som misslyckades.
-        Bara själva anropen körs i trådar; _call_model räknar tokens trådsäkert.
-        """
+        """Keep at most one future per worker, never enqueue all document parts."""
         num_chunks = len(chunks)
         workers = min(max_parallel_model_calls(), num_chunks) or 1
         results: list[Optional[str]] = [None] * num_chunks
-        if num_chunks > 1:
-            self.logger.info(f"Running {num_chunks} model calls, at most {workers} at a time")
+        pending = iter(enumerate(chunks))
+        futures = {}
+        finished = 0
 
         with ThreadPoolExecutor(max_workers=workers, thread_name_prefix="jbg-local-call") as pool:
-            futures = {}
-            finished = 0
-            for index, chunk in enumerate(chunks):
-                user_msg = self._build_user_message_for_chunk(chunk)
-                if user_msg is None:
-                    # Delen innehåller bara tomma element: inget anrop behövs.
-                    results[index] = "[]"
+            def fill_slots():
+                nonlocal finished
+                while len(futures) < workers and self.review_control.stopped_by is None:
+                    try:
+                        index, chunk = next(pending)
+                    except StopIteration:
+                        break
+                    user_msg = self._build_user_message_for_chunk(chunk)
+                    if user_msg is None:
+                        results[index] = "[]"
+                        finished += 1
+                        self._report(f"Klar med {finished} av {num_chunks} anrop.")
+                        continue
+                    futures[pool.submit(self._call_model, client, [system_msg, user_msg],
+                                        part=index + 1)] = index
+
+            fill_slots()
+            while futures:
+                done, _ = wait(futures, return_when=FIRST_COMPLETED)
+                # Process all known finished calls before admitting replacements.
+                for future in sorted(done, key=lambda future: futures[future]):
+                    index = futures.pop(future)
                     finished += 1
+                    try:
+                        results[index] = future.result()
+                    except ReviewSkipped:
+                        self.review_parts.mark(index + 1, "skipped")
+                    except Exception as exc:
+                        failure = as_review_failure(exc, "local", "request", index + 1)
+                        self.review_control.stop_on(failure)
+                        self.review_parts.mark(index + 1, "failed")
+                        self.review_failures.append(failure)
+                        failure.log(self.logger)
+                        self._report(f"Fel i API-anrop {index + 1} av {num_chunks}: {failure.message}")
                     self._report(f"Klar med {finished} av {num_chunks} anrop.")
-                    continue
-                futures[pool.submit(self._call_model, client, [system_msg, user_msg])] = index
-            for future in as_completed(futures):
-                index = futures[future]
-                finished += 1
-                try:
-                    results[index] = future.result()
-                except Exception as exc:
-                    failure = as_review_failure(exc, "local", "request", index + 1)
-                    self.review_failures.append(failure)
-                    failure.log(self.logger)
-                    self._report(f"Fel i API-anrop {index + 1} av {num_chunks}: {failure.message}")
-                self._report(f"Klar med {finished} av {num_chunks} anrop.")
+                fill_slots()
+
+        # Parts not admitted after a permanent failure were never sent.
+        for index, _ in pending:
+            if index + 1 in self.review_parts.planned:
+                self.review_parts.mark(index + 1, "skipped")
         return results
 
     # -------------------------------------------------------------------------
@@ -668,17 +728,19 @@ class JBGLangImprovSuggestorAI:
         if not self.json_structured_document:
             raise ValueError("No structure loaded. Call load_structure() first.")
 
-    def _call_model(self, client, messages):
+    def _call_model(self, client, messages, *, part=None):
         try:
-            response = client.chat.completions.create(
-                model=self.model,
-                messages=messages,
-                temperature=self.temperature,
+            response = self.review_control.call(
+                lambda: client.chat.completions.create(
+                    model=self.model, messages=messages, temperature=self.temperature,
+                ), phase="local", logger=self.logger, part=part,
             )
+        except ReviewSkipped:
+            raise
         except Exception as exc:
             if self.usage_tracker is not None:
                 self.usage_tracker.record_failure(self.usage_phase, self.model)
-            raise ReviewFailed(as_review_failure(exc, "local", "request")) from None
+            raise ReviewFailed(as_review_failure(exc, "local", "request", part)) from None
 
         usage = getattr(response, "usage", None)
         if self.usage_tracker is not None:
@@ -1921,8 +1983,8 @@ def main():
     ai.load_structure(filepath)
     try:
         ai.suggest_changes_token_aware_batching()
-        if ai.review_failures:
-            raise ReviewFailed(ai.review_failures[0])
+        if ai.review_failures or ai.review_parts.summary()["skipped"]:
+            raise ReviewFailed(ai.review_control.stopped_by or ai.review_failures[0])
     except Exception as exc:
         as_review_failure(exc, "local", "pipeline").log(logger)
         sys.exit(1)

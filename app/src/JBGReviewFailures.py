@@ -25,6 +25,7 @@ FAILURES = {
     "model_response_invalid": (502, "Språkmodellen gav inte ett fullständigt, giltigt svar."),
     "review_failed": (500, "Ett tekniskt fel uppstod vid språkgranskningen."),
     "result_file_missing": (500, "Resultatfilen saknas. Ingen fil kan hämtas."),
+    "partial_notice_failed": (500, "Delresultatets varning kunde inte läggas till. Ingen resultatfil lämnas ut."),
     "result_write_failed": (500, "Resultatfilen kunde inte sparas."),
     "upload_file_invalid": (400, "Välj en giltig Word-fil (.docx)."),
     "upload_settings_invalid": (400, "Kontrollera inställningarna för granskningen."),

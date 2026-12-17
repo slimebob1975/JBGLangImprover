@@ -23,12 +23,12 @@ from typing import Any, Optional
 import openai
 
 try:
-    from app.src.JBGModelClient import create_openai_client
+    from app.src.JBGModelClient import create_openai_client, ReviewControl, ReviewParts, ReviewSkipped
     from app.src.JBGReviewFailures import (ReviewFailed, ReviewFailure, as_review_failure,
                                                model_credentials_failure, response_text)
     from app.src.JBGReadabilityMetrics import is_caption, is_section_heading
 except ModuleNotFoundError:
-    from JBGModelClient import create_openai_client
+    from JBGModelClient import create_openai_client, ReviewControl, ReviewParts, ReviewSkipped
     from JBGReviewFailures import (ReviewFailed, ReviewFailure, as_review_failure,
                                                model_credentials_failure, response_text)
     from JBGReadabilityMetrics import is_caption, is_section_heading
@@ -133,6 +133,7 @@ class GlobalReviewResult:
     findings: list[GlobalFinding] = field(default_factory=list)
     rejected: list[RejectedFinding] = field(default_factory=list)
     failures: list[ReviewFailure] = field(default_factory=list)
+    coverage: dict = field(default_factory=dict)
 
     @property
     def errors(self) -> list[str]:
@@ -154,6 +155,7 @@ class GlobalReviewResult:
             "by_category": self.by_category(),
             "errors": self.errors,
             "failures": [failure.to_dict() for failure in self.failures],
+            "coverage": self.coverage,
         }
 
     def to_dict(self) -> dict:
@@ -257,6 +259,7 @@ class JBGGlobalAnalyzerAI:
         usage_tracker=None,
         progress_callback=None,
         max_chars_per_part: int = MAX_OUTLINE_CHARS_PER_PART,
+        review_control=None,
     ):
         self.api_key = api_key
         self.model = model
@@ -266,13 +269,19 @@ class JBGGlobalAnalyzerAI:
         self.usage_tracker = usage_tracker
         self.progress_callback = progress_callback
         self.max_chars_per_part = max_chars_per_part
+        self._owns_review_control = review_control is None
+        self.review_control = review_control if review_control is not None else ReviewControl()
 
     # ------------------------------------------------------------------
     # Publikt API
     # ------------------------------------------------------------------
 
     def analyze(self, structure: dict) -> GlobalReviewResult:
+        if self._owns_review_control:
+            self.review_control = ReviewControl()
         result = GlobalReviewResult()
+        coverage = ReviewParts()
+        result.coverage = coverage.summary()
         outline = build_outline(structure)
         if not outline:
             self.logger.info("Global review: no body text to analyze")
@@ -280,6 +289,11 @@ class JBGGlobalAnalyzerAI:
 
         parts = split_outline(structure, outline, self.max_chars_per_part)
         result.parts = len(parts)
+        coverage = ReviewParts(set(range(1, len(parts) + 1)))
+        if self.review_control.stopped_by is not None:
+            coverage.skip_pending()
+            result.coverage = coverage.summary()
+            return result
         if len(parts) > 1:
             self.logger.warning(
                 f"Global review: document split into {len(parts)} parts; "
@@ -294,28 +308,42 @@ class JBGGlobalAnalyzerAI:
                 failure = as_review_failure(exc, "global", "client")
         if failure is not None:
             failure.log(self.logger)
+            self.review_control.stop_on(failure)
             result.failures.append(failure)
+            coverage.skip_pending()
+            result.coverage = coverage.summary()
             return result
         raw_findings: list[tuple[int, Any]] = []
         for index, part in enumerate(parts, start=1):
+            if self.review_control.stopped_by is not None:
+                coverage.skip_pending()
+                break
             # Orkestreraren rapporterar redan starten; här bara delar.
             if len(parts) > 1:
                 self._report(f"Granskar dokumentet som helhet (del {index} av {len(parts)})...")
             try:
-                raw_text = self._call_model(client, part)
+                raw_text = self._call_model(client, part, index=index)
+            except ReviewSkipped:
+                coverage.mark(index, "skipped")
+                continue
             except Exception as exc:
                 failure = as_review_failure(exc, "global", "request", index)
+                self.review_control.stop_on(failure)
                 failure.log(self.logger)
                 result.failures.append(failure)
+                coverage.mark(index, "failed")
                 continue
             try:
                 items = self.parse_response(raw_text)
                 raw_findings.extend((index, item) for item in items)
+                coverage.mark(index, "completed")
             except Exception as exc:
+                coverage.mark(index, "failed")
                 failure = as_review_failure(exc, "global", "response", index)
                 failure.log(self.logger)
                 result.failures.append(failure)
 
+        result.coverage = coverage.summary(self.review_control.attempts("global"))
         result.raw_count = len(raw_findings)
         self.validate(structure, raw_findings, result)
         self.logger.info(
@@ -328,20 +356,24 @@ class JBGGlobalAnalyzerAI:
     # Modellanrop och tolkning
     # ------------------------------------------------------------------
 
-    def _call_model(self, client, part: list[dict]) -> str:
+    def _call_model(self, client, part: list[dict], *, index=None) -> str:
         lines = "\n".join(json.dumps(row, ensure_ascii=False) for row in part)
         messages = [
             {"role": "system", "content": self.policy},
             {"role": "user", "content": f"Här är dokumentet som ska granskas:\n{lines}"},
         ]
         try:
-            response = client.chat.completions.create(
-                model=self.model, messages=messages, temperature=self.temperature,
+            response = self.review_control.call(
+                lambda: client.chat.completions.create(
+                    model=self.model, messages=messages, temperature=self.temperature,
+                ), phase="global", logger=self.logger, part=index,
             )
+        except ReviewSkipped:
+            raise
         except Exception as exc:
             if self.usage_tracker is not None:
                 self.usage_tracker.record_failure("global", self.model)
-            raise ReviewFailed(as_review_failure(exc, "global", "request")) from None
+            raise ReviewFailed(as_review_failure(exc, "global", "request", index)) from None
         if self.usage_tracker is not None:
             rec = self.usage_tracker.record("global", self.model, getattr(response, "usage", None))
             self.logger.info(

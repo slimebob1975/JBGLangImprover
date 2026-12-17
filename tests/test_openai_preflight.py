@@ -203,7 +203,8 @@ class UploadPreflightTests(unittest.TestCase):
         def make_improver(**kwargs):
             received.update(kwargs)
             self.assertEqual(Path(kwargs["input_path"]).read_bytes(), self.docx)
-            return mock.Mock(run=mock.Mock(return_value=str(result)))
+            return mock.Mock(run=mock.Mock(return_value=str(result)),
+                             run_summary=mock.Mock(review_outcome="complete"))
 
         self.improver.side_effect = make_improver
         response = self.post(api_key=" " + SECRET + " ", model=" test-model ")

@@ -16,13 +16,14 @@ try:
     from app.src.JBGTrackedChangesRenderer import TrackedChangesRenderer
     from app.src.JBGUsageTracker import UsageTracker
     from app.src.JBGRunSummary import RunSummary
+    from app.src.JBGModelClient import ReviewControl
     from app.src.JBGReviewFailures import ReviewFailed, ReviewFailure, as_review_failure
     from app.src.JBGProposalDiagnostics import log_skipped_proposal
     from app.src.JBGEditLevel import get_edit_profile, build_local_prompt
     from app.src.JBGModelAssessment import summarize_assessments
     from app.src.JBGQualityGuards import summarize_quality_guards
     from app.src.JBGBuildInfo import get_build_info
-    from app.src.JBGAboutSectionRenderer import AboutSectionRenderer, build_about_section_blocks
+    from app.src.JBGAboutSectionRenderer import AboutSectionRenderer, build_about_section_blocks, partial_review_blocks
     from app.src.JBGGlobalAnalyzerAI import JBGGlobalAnalyzerAI
     from app.src.JBGGlobalFindingsRenderer import GlobalFindingsRenderer
     from app.src.JBGReadabilityCommentRenderer import ReadabilityCommentRenderer
@@ -39,13 +40,14 @@ except ModuleNotFoundError:
     from JBGTrackedChangesRenderer import TrackedChangesRenderer
     from JBGUsageTracker import UsageTracker
     from JBGRunSummary import RunSummary
+    from JBGModelClient import ReviewControl
     from JBGReviewFailures import ReviewFailed, ReviewFailure, as_review_failure
     from JBGProposalDiagnostics import log_skipped_proposal
     from JBGEditLevel import get_edit_profile, build_local_prompt
     from JBGModelAssessment import summarize_assessments
     from JBGQualityGuards import summarize_quality_guards
     from JBGBuildInfo import get_build_info
-    from JBGAboutSectionRenderer import AboutSectionRenderer, build_about_section_blocks
+    from JBGAboutSectionRenderer import AboutSectionRenderer, build_about_section_blocks, partial_review_blocks
     from JBGGlobalAnalyzerAI import JBGGlobalAnalyzerAI
     from JBGGlobalFindingsRenderer import GlobalFindingsRenderer
     from JBGReadabilityCommentRenderer import ReadabilityCommentRenderer
@@ -132,6 +134,7 @@ class JBGLanguageImprover:
         self.global_result = None
 
         self.usage_tracker = UsageTracker()
+        self.review_control = ReviewControl()
         self.run_summary = RunSummary(
             input_filename=os.path.basename(input_path),
             model=model,
@@ -192,6 +195,7 @@ class JBGLanguageImprover:
                 self._report("Väntar på granskningen av dokumentet som helhet...")
                 global_future.result()   # fel hanteras i _run_global_review
 
+            self._set_review_outcome()
             self._report("Bygger ändringsplan...")
             self.change_plans = self._build_change_plans()
 
@@ -211,10 +215,38 @@ class JBGLanguageImprover:
         finally:
             if global_pool is not None:
                 global_pool.shutdown(wait=True)
+            if self.review_control.stopped_by is not None:
+                self.run_summary.stopped_by = self.review_control.stopped_by.to_dict()
             self._save_run_summary()
 
-        self._report("Klart.")
+        self._report("Delvis granskning klar." if self.run_summary.review_outcome == "partial" else "Klart.")
         return final_output_path
+
+    def _set_review_outcome(self):
+        local = self.run_summary.local_review or {}
+        global_summary = self.run_summary.global_findings or {}
+        global_coverage = global_summary.get("coverage") or {}
+        local_incomplete = local.get("completed", 0) < local.get("planned", 0)
+        global_incomplete = self.global_review and (
+            bool(global_summary.get("errors")) or
+            global_coverage.get("completed", 0) < global_coverage.get("planned", 0)
+        )
+        if local_incomplete and not local.get("completed"):
+            # A successful optional global call cannot replace the required
+            # local review when no nonempty local part completed.
+            raise ReviewFailed(self._first_review_failure())
+        if global_incomplete and not local.get("completed") and not global_coverage.get("completed"):
+            raise ReviewFailed(self._first_review_failure())
+        self.run_summary.review_outcome = "partial" if local_incomplete or global_incomplete else "complete"
+
+    def _first_review_failure(self):
+        if self.review_control.stopped_by is not None:
+            return self.review_control.stopped_by
+        rows = self.run_summary.local_failures or (self.run_summary.global_findings or {}).get("failures", [])
+        if rows:
+            row = rows[0]
+            return ReviewFailure(row["code"], row["phase"], row["stage"], row["part"])
+        return ReviewFailure("review_failed", "job", "pipeline")
 
     def mark_delivery_failure(self, failure: ReviewFailure):
         """The HTTP worker could not publish the successfully rendered file."""
@@ -252,6 +284,7 @@ class JBGLanguageImprover:
             usage_tracker=self.usage_tracker,
             usage_phase="local",
             assess_changes=self.edit_profile is not None,
+            review_control=self.review_control,
         )
 
         # Suggestorn arbetar mot strukturfilen
@@ -264,9 +297,9 @@ class JBGLanguageImprover:
             ai.suggest_changes_token_aware_batching()
         finally:
             self.run_summary.local_failures = [failure.to_dict() for failure in ai.review_failures]
-        local_usage = self.usage_tracker.totals("local")
+            self.run_summary.local_review = ai.review_parts.summary(self.review_control.attempts("local"))
         self.run_summary.edit_level_applied = (
-            self.edit_profile is not None and local_usage.calls > local_usage.failed_calls
+            self.edit_profile is not None and self.run_summary.local_review["completed"] > 0
         )
         self.logger.info("Edit level: %s; profile: %s; applied: %s",
                          self.edit_level, self.run_summary.edit_profile,
@@ -305,12 +338,13 @@ class JBGLanguageImprover:
         self._accepted_suggestion_dicts = [
             ai._suggested_change_to_output_dict(s) for s in ai.validated_suggestions
         ]
-        # Do not publish a locally incomplete review as a normal result.
-        # 10C will introduce an explicit partial-review outcome; keep all
-        # independent validated proposals in diagnostics until then.
-        if ai.review_failures:
+        # An entirely failed nonempty local review cannot be presented as
+        # a valid empty result. Partial successes survive to rendering, with
+        # a mandatory warning and explicit outcome set after both phases.
+        coverage = self.run_summary.local_review
+        if coverage["planned"] and not coverage["completed"]:
             self.validated_suggestions = ai.validated_suggestions
-            raise ReviewFailed(ai.review_failures[0])
+            raise ReviewFailed(self._first_review_failure())
         return ai.validated_suggestions
 
     # ------------------------------------------------------------------
@@ -499,11 +533,11 @@ class JBGLanguageImprover:
             if self.global_result is not None and self.global_result.findings:
                 self._render_global_findings(pkg)
 
-            if self.include_about_section:
-                self._render_about_section(pkg)
-            elif self.run_summary.readability:
-                # Utan avsnittet visas LIX som en kommentar vid titeln.
+            if not self.include_about_section and self.run_summary.readability:
+                # Preserve the selected LIX presentation even with a forced partial notice.
                 self._render_readability_comment(pkg)
+            if self.include_about_section or self.run_summary.review_outcome == "partial":
+                self._render_about_section(pkg)
 
             try:
                 final_output_path = pkg.save(output_path)
@@ -565,12 +599,16 @@ class JBGLanguageImprover:
                 logger=self.logger,
                 usage_tracker=self.usage_tracker,
                 progress_callback=self.progress_callback,
+                review_control=self.review_control,
             )
             self.global_result = analyzer.analyze(self.structure)
             self.run_summary.global_findings = self.global_result.summary()
             if self.save_intermediate_json:
-                path = self.global_result.save(self.global_findings_json)
-                self.logger.info(f"Saved global findings JSON: {path}")
+                try:
+                    path = self.global_result.save(self.global_findings_json)
+                    self.logger.info(f"Saved global findings JSON: {path}")
+                except Exception:
+                    self.logger.warning("Could not save global findings JSON")
         except Exception as exc:
             failure = as_review_failure(exc, "global", "pipeline")
             failure.log(self.logger)
@@ -597,13 +635,17 @@ class JBGLanguageImprover:
     # ------------------------------------------------------------------
 
     def _render_about_section(self, pkg):
-        """Fel här får aldrig stoppa körningen; dokumentet levereras ändå."""
+        """The normal optional section is best effort; partial warning is mandatory."""
         self._report("Lägger till avsnittet Om klarspråkningen...")
+        required = self.run_summary.review_outcome == "partial"
         try:
             self.run_summary.usage = self.usage_tracker.to_dict()
-            blocks = build_about_section_blocks(
-                self.run_summary.to_dict(), tracked=self.docx_mode == "tracked"
-            )
+            if self.include_about_section:
+                blocks = build_about_section_blocks(
+                    self.run_summary.to_dict(), tracked=self.docx_mode == "tracked"
+                )
+            else:
+                blocks = partial_review_blocks(self.run_summary.to_dict(), heading=True)
             result = AboutSectionRenderer(pkg, self.logger).apply(
                 blocks, tracked=self.docx_mode == "tracked"
             )
@@ -612,11 +654,16 @@ class JBGLanguageImprover:
                 "message": result.message,
                 "heading_style_id": result.heading_style_id,
                 "replaced_existing": result.replaced_existing,
+                "partial_notice": required and result.applied,
             }
+            if required and not result.applied:
+                raise RuntimeError("Mandatory partial notice not applied")
         except Exception:
             message = "Kunde inte lägga till avsnittet Om klarspråkningen."
             self.logger.warning(message)
             self.run_summary.about_section = {"applied": False, "message": message}
+            if required:
+                raise ReviewFailed(ReviewFailure("partial_notice_failed", "job", "result")) from None
 
     def _render_readability_comment(self, pkg):
         """Fel här får aldrig stoppa körningen."""

@@ -512,3 +512,51 @@ do not infer it from deployment success. No production promotion.
   PowerShell execution and the full pytest suite in the maintainer's
   environment still require verification. No real API call or
   deployment was performed.
+
+
+## Patch 10C – honest review completion and scheduling
+
+- Baseline is the maintainer-tested and pushed 10B feature-branch commit
+  50fd33e5e946b89a585974d192f6a2e857452731. All 117 tracked blob hashes
+  were verified. VERSION stays 1.2.2 through 10D; 10E owns the bump.
+- ReviewControl serializes admission and permanent-stop publication with
+  a job-local lock. Local rolling futures are limited by the existing
+  configured worker count, with the global phase still optional and
+  concurrent. Admitted calls may finish; further admission and retry
+  backoff stop on rejected/missing credentials, missing/unavailable
+  model or quota exhaustion. The SDK gets max_retries=0. Up to four
+  application retries are allowed for temporary failures with bounded
+  exponential backoff and jitter; respect retry-after-ms/Retry-After,
+  including HTTP-date, and x-should-retry=false. If a valid positive
+  requested delay exceeds 120s, do not retry rather than retry early.
+  Retry attempts are counted independently of logical usage records.
+- ReviewParts tracks required nonempty chunks, including a distinction
+  between failed attempted parts and unattempted skipped parts.
+  Parse/validation treatment and proposal order remain unchanged.
+  Valid empty response lists count as completed. A missing/malformed
+  response does not. Local and global coverage plus first permanent
+  stop are available in the opt-in diagnostic JSON. Results from already
+  admitted requests survive. An entirely failed nonempty local review
+  is terminal even when optional global review returns normally.
+- Terminal review_outcome complete/partial/failed is distinct from
+  legacy succeeded (a delivered file). A partial result is only
+  publishable with the mandatory Word warning in either render mode.
+  If About is unchecked, insert only the minimal warning, using its
+  existing renderer. Keep the LIX-comment option unchanged. A failure to
+  insert the warning is terminal. Minimal GUI warning and partial
+  filename are necessary already in 10C; detailed safe error reasons
+  and coverage display remain for 10D. Counts describe model review
+  coverage rather than accepted/rendered proposals or comments.
+- Publish via a staged file and atomic rename in the results directory;
+  a distinct partial result filename preserves the outcome if in-memory
+  job state disappears. Known failed/running jobs cannot download
+  stale/unpublished files. Existing expiry and retention apply.
+- Added deterministic barrier-based in-flight/stop tests, cross-phase
+  admission, retry exhaustion and server headers, blank parts versus
+  valid zero proposals, all-local-failed despite global success, and
+  warning-write failure. Existing frozen-replay, anchor, quality guard
+  and file-persistence tests are preserved. No anchor, quality guard,
+  model metadata preflight, dependency or Azure workflow change.
+- Offline verification uses a substitute for the mocked SDK interfaces;
+  the real SDK, native PowerShell and full maintainer pytest/GUI run are
+  still required. No real API call or Azure deployment.

@@ -50,6 +50,9 @@ class RunSummary:
     error_code: Optional[str] = None
     failure: Optional[dict[str, Any]] = None
     local_failures: list[dict[str, Any]] = field(default_factory=list)
+    local_review: Optional[dict[str, int]] = None
+    review_outcome: Optional[str] = None  # complete / partial / failed
+    stopped_by: Optional[dict[str, Any]] = None
 
     local_suggestions: SuggestionCounts = field(default_factory=SuggestionCounts)
     usage: dict[str, Any] = field(default_factory=dict)
@@ -73,7 +76,12 @@ class RunSummary:
 
     def finish(self, succeeded: bool, failure: ReviewFailure | None = None) -> None:
         self.finished_at = _now()
+        # Legacy succeeded means file delivery succeeded, including partial.
         self.succeeded = succeeded
+        if not succeeded:
+            self.review_outcome = "failed"
+        elif self.review_outcome is None:
+            self.review_outcome = "complete"
         self.error = failure.message if failure else None
         self.error_code = failure.code if failure else None
         self.failure = failure.to_dict() if failure else None

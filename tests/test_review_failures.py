@@ -153,9 +153,16 @@ class ModelFailureTests(unittest.TestCase):
         self.assert_no_payload(self.progress)
 
     def test_successful_independent_proposals_survive_chunk_failure(self):
+        # Both requests must be admitted before the permanent failure. The
+        # second in-flight response still contributes its accepted proposal.
+        from threading import Barrier
+        admitted = Barrier(2, timeout=5)
+
         def create(**kwargs):
+            admitted.wait()
             if '"paragraph_1"' in kwargs["messages"][1]["content"]:
                 raise api_error(403)
+            self.assertTrue(self.ai.review_control._stop.wait(5))
             return response(json.dumps([{"type": "paragraph", "element_id": "paragraph_2",
                                         "old": "Mening", "new": "En mening"}]))
         with mock.patch("openai.OpenAI", return_value=fake_client(create)), \
@@ -232,7 +239,7 @@ class RuntimeHttpFailureTests(unittest.TestCase):
                 job_id = self.upload(mock.Mock(side_effect=error), debug="1")
                 status = self.client.get(f"/status/{job_id}")
                 self.assertEqual(status.status_code, 500)
-                self.assertEqual(status.json(), dict(done=True, status=FAILURES[code][1],
+                self.assertEqual(status.json(), dict(done=True, outcome="failed", status=FAILURES[code][1],
                                                      error=FAILURES[code][1], error_code=code))
                 self.assertEqual(self.client.get(f"/download/{job_id}").status_code, 500)
                 self.assertFalse((Path(self.main.RESULTS_DIR) / f"{job_id}.result.docx").exists())
@@ -251,6 +258,7 @@ class RuntimeHttpFailureTests(unittest.TestCase):
         result = self.client.get(f"/download/{job_id}")
         self.assertEqual(result.status_code, 200)
         self.assertTrue(result.content.startswith(b"PK"))
+        self.assertEqual(result.headers["X-JBG-Review-Outcome"], "complete")
 
     def test_global_failure_does_not_remove_successful_local_result(self):
         def create(**kwargs):
@@ -263,38 +271,87 @@ class RuntimeHttpFailureTests(unittest.TestCase):
         summary = self.summary(job_id)
         self.assertTrue(summary["succeeded"])
         self.assertEqual(summary["local_failures"], [])
+        self.assertEqual(status.json()["outcome"], "partial")
+        self.assertEqual(summary["review_outcome"], "partial")
         self.assertEqual(summary["global_findings"]["failures"][0]["code"], "openai_unavailable")
         self.assert_safe(job_id, status.json(), summary)
-        self.assertTrue(self.client.get(f"/download/{job_id}").content.startswith(b"PK"))
+        download = self.client.get(f"/download/{job_id}")
+        self.assertTrue(download.content.startswith(b"PK"))
+        self.assertEqual(download.headers["X-JBG-Review-Outcome"], "partial")
 
     def test_partial_local_results_are_not_published_as_complete(self):
         from app.src import JBGLangImprovSuggestorAI as suggestor_module
+        from zipfile import ZipFile
 
         document = Document()
-        document.add_paragraph(DOCUMENT)
         document.add_paragraph("Mening som granskas.")
+        document.add_paragraph(DOCUMENT)
         buffer = io.BytesIO()
         document.save(buffer)
         self.docx = buffer.getvalue()
 
         def create(**kwargs):
-            if '"paragraph_1"' in kwargs["messages"][1]["content"]:
+            if '"paragraph_2"' in kwargs["messages"][1]["content"]:
                 raise api_error(401)
-            return response(json.dumps([{"type": "paragraph", "element_id": "paragraph_2",
+            return response(json.dumps([{"type": "paragraph", "element_id": "paragraph_1",
                                         "old": "Mening", "new": "En mening"}]))
 
         def chunks(suggestor, elements, **kwargs):
             return [[element] for element in elements]
 
-        with mock.patch.object(suggestor_module.JBGLangImprovSuggestorAI, "_chunk_elements", chunks):
+        with mock.patch.object(suggestor_module.JBGLangImprovSuggestorAI, "_chunk_elements", chunks), \
+             mock.patch.dict(os.environ, {"JBG_MAX_PARALLEL_MODEL_CALLS": "1"}):
             job_id = self.upload(create, debug="1")
+        status = self.client.get(f"/status/{job_id}")
+        self.assertEqual(status.status_code, 200)
+        self.assertEqual(status.json()["outcome"], "partial")
+        summary = self.summary(job_id)
+        self.assertTrue(summary["succeeded"])
+        self.assertEqual(summary["review_outcome"], "partial")
+        self.assertEqual(summary["local_suggestions"]["accepted"], 1)
+        self.assertEqual(summary["local_suggestions"]["applied"], 1)
+        self.assertEqual(summary["local_review"]["completed"], 1)
+        self.assertFalse((Path(self.main.RESULTS_DIR) / f"{job_id}.result.docx").exists())
+        # State loss/restart must not turn a partial result into complete.
+        self.main.jobs_lang.pop(job_id)
+        self.assertEqual(self.client.get(f"/status/{job_id}").json()["outcome"], "partial")
+        download = self.client.get(f"/download/{job_id}")
+        self.assertEqual(download.headers["X-JBG-Review-Outcome"], "partial")
+        with ZipFile(io.BytesIO(download.content)) as archive:
+            xml = archive.read("word/document.xml").decode()
+        self.assertIn("DELVIS GRANSKAT", xml)
+        self.assertFalse((Path(self.main.RESULTS_DIR) / f"{job_id}.partial.result.docx").exists())
+
+    def test_partial_notice_write_failure_blocks_publication(self):
+        from app.src.JBGAboutSectionRenderer import AboutSectionRenderer
+
+        def create(**kwargs):
+            if "dokumentnivå" in kwargs["messages"][0]["content"]:
+                raise api_error(400)
+            return response()
+
+        with mock.patch.object(AboutSectionRenderer, "apply", side_effect=OSError(SECRET)):
+            job_id = self.upload(create, debug="1", global_review=True)
+        status = self.client.get(f"/status/{job_id}")
+        self.assertEqual(status.status_code, 500)
+        self.assertEqual(status.json()["error_code"], "partial_notice_failed")
+        self.assertEqual(self.summary(job_id)["review_outcome"], "failed")
+        self.assertEqual(self.client.get(f"/download/{job_id}").status_code, 500)
+        self.assertEqual(list(Path(self.main.RESULTS_DIR).iterdir()), [])
+
+    def test_successful_global_does_not_replace_entirely_failed_local_review(self):
+        def create(**kwargs):
+            if "dokumentnivå" in kwargs["messages"][0]["content"]:
+                return response()
+            raise api_error(400)
+
+        job_id = self.upload(create, debug="1", global_review=True)
         self.assertEqual(self.client.get(f"/status/{job_id}").status_code, 500)
         summary = self.summary(job_id)
-        self.assertFalse(summary["succeeded"])
-        self.assertEqual(summary["error_code"], "openai_key_rejected")
-        self.assertEqual(summary["local_suggestions"]["accepted"], 1)
-        self.assertEqual(summary["local_suggestions"]["applied"], 0)
-        self.assertFalse((Path(self.main.RESULTS_DIR) / f"{job_id}.result.docx").exists())
+        self.assertEqual(summary["review_outcome"], "failed")
+        self.assertEqual(summary["local_review"]["completed"], 0)
+        self.assertEqual(summary["global_findings"]["coverage"]["completed"], 1)
+        self.assertEqual(list(Path(self.main.RESULTS_DIR).iterdir()), [])
 
     def test_result_save_failure_removes_partial_output_by_default(self):
         from app.src.JBGDocxPackage import DocxPackage

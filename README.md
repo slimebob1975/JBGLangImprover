@@ -79,20 +79,52 @@ The diagnostic run summary records `error_code`, structured `failure`
 and `local_failures` (phase, stage, part and code/message), as well as
 `global_findings.failures` for the optional global review. The previous
 `error` and global `errors` keys remain safe message strings. Token usage
-continues to count API requests including failed requests; a received but
+counts logical model calls including failed calls; a received but
 invalid response may still incur usage. A valid JSON empty proposal list
 is not an error, whereas a missing, refused, truncated or invalid response
 is a failure. The success of individual proposals and the document-integrity
 guards are unchanged.
 
-**Interim release boundary:** any failed local part prevents publication
-of a normal result until patch 10C introduces explicit partial review
-outcomes. Independent accepted proposals are retained in diagnostics when
-debug retention is intentionally enabled. A failed optional global review
-does not discard a successful local review; the global report records
-the failure. Full scheduling/retry changes and visible partial-outcome
-presentation remain for 10C–10D. This patch does not change the current
-SDK retry count or concurrency. Diagnostic retention remains opt-in for
+### Review completion and scheduling (patch 10C)
+
+Each review has its own shared stop signal. Authentication, model-access
+or exhausted-quota errors stop further attempts in both local and
+optional global review. Local chunks use a rolling window up to the
+configured parallel limit; the optional global phase may run alongside
+it. Requests admitted before a stop are allowed to finish and valid
+responses are preserved. No new request or retry is admitted after the
+stop. The SDK's automatic retries are disabled. The application allows
+up to four retries after the first attempt for transient connection,
+timeout, rate-limit, conflict and server errors. Backoff is interruptible;
+valid positive server Retry-After delays up to 120 seconds are honored
+and longer delays suppress retries. Permanent errors are never retried.
+
+The summary has a `review_outcome` (complete, partial or failed),
+`local_review` and global `coverage` with planned, completed, failed,
+skipped, pending and attempts counts. Only parts containing reviewable
+text count toward local coverage. Valid empty proposal lists count as
+completed, not as errors. Token usage describes logical calls; attempts
+include retries. `stopped_by` records the first permanent failure, if any.
+Coverage measures review responses, not whether every individual
+proposal or comment passed the existing document-integrity checks.
+The legacy `succeeded` flag remains true when a result is delivered,
+including an explicitly partial review.
+
+An entirely failed nonempty local review yields no downloadable file,
+even if the global phase succeeded. After at least one valid local
+response, independent results are preserved when other required parts
+or the optional global phase fail. The status endpoint and download
+header `X-JBG-Review-Outcome` distinguish complete and partial results.
+Partial files are published under a distinct result suffix so a service
+restart cannot turn them into complete results. The GUI marks the
+download as partial; Word includes a mandatory partial-review notice
+even when the optional About section was unchecked. Failure to insert
+that notice or to publish the file fails the job. A successful response
+with no proposals still yields a complete result when all required
+parts completed. Detailed reason and coverage presentation in the GUI
+is planned for 10D.
+
+Diagnostic retention remains opt-in for
 the uploaded document and content-bearing JSON files; the failure contract
 never includes raw upstream payloads even in debug mode. Third-party SDK
 debug logging, if explicitly enabled outside the application, is not
@@ -378,7 +410,7 @@ Settings in `.env` (see `.env_template`):
 | `JBG_MAX_PARALLEL_MODEL_CALLS` | Simultaneous local model calls (default 4; 1 = in sequence) |
 | `JBG_KEEP_DEBUG_DATA` | `1` keeps uploads and JSON files after the run and shows document text in the logs (development only; default off) |
 
-Model calls are retried automatically on rate limits, server errors and timeouts (4 retries, handled by the OpenAI library). The logged-in user name comes from the `X-MS-CLIENT-PRINCIPAL-NAME` header set by Azure App Service authentication.
+Model calls use the bounded application-owned transient retry policy and shared stop signal described above (at most four retries per logical call). The logged-in user name comes from the `X-MS-CLIENT-PRINCIPAL-NAME` header set by Azure App Service authentication.
 
 ### Version
 

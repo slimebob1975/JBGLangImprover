@@ -278,10 +278,13 @@ async function pollForResult(jobId, originalFilename) {
             if (!res.ok || typeof data.done !== "boolean") {
                 throw new Error("Invalid status response");
             }
+            if (data.done && !["complete", "partial"].includes(data.outcome)) {
+                throw new Error("Unknown review outcome");
+            }
             consecutiveFailures = 0;
             if (data.done) {
-                updateStatus("Hämtar resultatfilen…", "status-info");
-                await downloadResult(jobId, originalFilename);
+                updateStatus(data.outcome === "partial" ? "Hämtar delvis granskat dokument…" : "Hämtar resultatfilen…", "status-info");
+                await downloadResult(jobId, originalFilename, data.outcome);
                 return;
             }
             updateStatus(data.status || "Dokumentet granskas och bearbetas.", "status-info");
@@ -296,11 +299,14 @@ async function pollForResult(jobId, originalFilename) {
     }
 }
 
-async function downloadResult(jobId, originalFilename) {
+async function downloadResult(jobId, originalFilename, outcome) {
     try {
         const response = await fetch(`/download/${jobId}`);
         if (!response.ok || !response.headers.get("content-type")?.includes("application/vnd.openxmlformats-officedocument.wordprocessingml.document")) {
             throw new Error("Invalid download response");
+        }
+        if (response.headers.get("X-JBG-Review-Outcome") !== outcome) {
+            throw new Error("Unexpected review outcome");
         }
         const blob = await response.blob();
         const a = document.createElement("a");
@@ -308,11 +314,16 @@ async function downloadResult(jobId, originalFilename) {
 
         const extension = originalFilename.slice(originalFilename.lastIndexOf("."));
         const base = originalFilename.slice(0, originalFilename.lastIndexOf("."));
-        a.download = `${base}_klarspråkad${extension}`;
+        const partial = outcome === "partial";
+        a.download = `${base}${partial ? "_delvis_klarspråkad" : "_klarspråkad"}${extension}`;
 
         a.click();
 
-        updateStatus("✅ Färdig! Filen laddades ner.", "status-success");
+        if (partial) {
+            updateStatus("Delvis granskat dokument laddades ner. Alla delar kunde inte granskas.", "status-warning");
+        } else {
+            updateStatus("✅ Färdig! Filen laddades ner.", "status-success");
+        }
     } catch (err) {
         console.error("Download failed:", err);
         updateStatus("❌ Kunde inte hämta resultatfil.", "status-error");

@@ -93,7 +93,7 @@ and document-integrity checks unchanged.
   and no retry loop. Explain that a successful metadata check does not guarantee inference
   permission, remaining quota or successful later calls (restricted keys may lack
   model-metadata access). Frozen offline replays must not acquire an API dependency.
-- [ ] **10B – Safe runtime failure contract.** Classify failures using stable application-owned codes and safe Swedish messages:
+- [x] **10B – Safe runtime failure contract** (`50fd33e`, maintainer tested in pytest and GUI, pushed). Classify failures using stable application-owned codes and safe Swedish messages:
   missing key (local validation), rejected key (401), model/access errors (403/404), exhausted
   quota versus temporary rate limit (429), connection/timeout, transient 5xx and other
   rejected or unexpected requests. Do not pass raw upstream exceptions, keys or sensitive
@@ -107,7 +107,7 @@ and document-integrity checks unchanged.
   failure blocks result publication; independently accepted proposals
   remain in the explicitly retained diagnostics. Optional global failures
   still allow a valid local result. Result-write or publication failures
-  are failed jobs. Maintainer pytest verification remains pending.
+  are failed jobs. Maintainer pytest and GUI verification passed.
 - [ ] **10C – Honest review completion and scheduling.** Adapt permanent-error handling to the parallel local chunks and optional global review.
   Stop scheduling unnecessary work after authentication, model-access or quota failures and
   avoid repeatedly retrying permanent failures; explicitly handle already in-flight requests.
@@ -117,6 +117,13 @@ and document-integrity checks unchanged.
   local review must not be reported as a successful review with zero proposals. The optional
   global review must still not discard a successful local result. No changes to quality guards
   or anchor safety.
+  Implemented in 10C: per-job shared stop signal across local and global,
+  bounded rolling local futures, application-owned transient retries and
+  explicit completed/failed/skipped coverage. Successful partial review
+  results are published only with an explicit partial outcome and mandatory
+  Word notice; all-failed nonempty local reviews and publication failures
+  yield no download. Detailed user-facing reasons and coverage remain for
+  10D. Maintainer pytest and GUI verification pending.
 - [ ] **10D – Visible review outcomes and regression tests.** Show the safe reason and review completeness in the GUI, `_run_summary.json` and "Om
   klarspråkningen" when included. Preserve successful partial results only when their
   limitations are made explicit; a result-write failure is a failed job. Test
