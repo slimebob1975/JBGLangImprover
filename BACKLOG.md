@@ -2,15 +2,97 @@
 
 ## Release status and next development cycles (priority order)
 
-Version 1.2.4 remains the last accepted dev release. Patch 12 (Azure Login
-Node 24) passed local pytest and technical dev acceptance on 2026-12-17 at
-`63cf3d6` ([Actions run 50055989779](https://github.com/slimebob1975/JBGLangImprover/actions/runs/50055989779)).
-Patch 13A–C are implemented, locally approved and pushed on
-`feature/repeat-downloads`. Patch 13D prepares release 1.2.5: full-download
-integrity, fixed 24-hour result retention and repeated downloads from the
-current page. Local release gate, merge and actual dev acceptance remain
-open; retain the feature branch until verification succeeds. Production
-promotion is not part of this cycle.
+Version 1.2.5 is the latest accepted dev release (2026-12-17,
+`fb6e593298074fd4617ac354db51eda4956e2a87`,
+[Actions run 50072521538](https://github.com/slimebob1975/JBGLangImprover/actions/runs/50072521538)).
+Patch 13A–D delivered full-download integrity, fixed 24-hour result retention
+and repeated downloads from the current page. Linux CI, packaging, digest
+verification and Azure dev deployment passed; the maintainer confirmed the
+deployed service worked as expected. Keep 1.2.5 in dev for further practical
+evaluation before separately deciding on production promotion. No prod
+change is authorized.
+
+### Next cycles — proposed scope, in priority order
+
+The following plan is a documentation-only change; VERSION remains 1.2.5.
+Keep the plan and subsequent work on `feature/review-coordination` until
+the next approved dev release. A push to dev triggers the deployment workflow
+even for documentation-only changes; do not redeploy solely for backlog cleanup.
+
+**Patch 14 — Coordinate local corrections and global findings (G3.3b).**
+
+- [ ] **14A – Investigate and reproduce.** Use frozen local proposals and
+  global findings (test run bd418a41 if the matching artifacts are available,
+  otherwise a representative synthetic DOCX). Trace validation, planning,
+  actual render outcomes, comment anchoring and diagnostics in both result
+  modes. Establish deterministic positive and negative baselines without
+  model calls or production changes.
+- [ ] **14B – Conservative cross-layer deduplication.** Suppress a global
+  spelling/wording `error` only when the exact, uniquely resolved erroneous
+  source span in the same element is demonstrably corrected in the actual
+  rendered local result. An accepted or planned proposal, overlapping span,
+  absent quote alone or approximate string match is not proof. Verify the
+  actual relevant replacement and retain the global finding on ambiguity,
+  failed/skipped or only partly successful rendering, or insufficient
+  evidence. Keep independent and document-level findings; do not weaken
+  anchors, quality guards, legal-reference protection or Word integrity.
+  No additional model call or change to editing-level policy.
+- [ ] **14C – Regression and practical review.** Cover successfully applied,
+  rejected, planning-skipped, render-failed and ambiguous local changes;
+  partial/independent changes, multiple equal quotes in one or different
+  elements, both result modes, and genuine unrelated global findings. Check
+  final comments, rendering outcomes and counts agree; record only proven
+  suppression with stable reason `already_fixed_locally` in global findings
+  diagnostics, without expanding ordinary logs. Confirm improvements and
+  retained safety-net comments in Word with a non-sensitive test document.
+- [ ] **14D – Release documentation and version.** Decide release scope
+  based on 14A–C evidence, update documentation and VERSION (candidate
+  1.2.6), run full local tests and verify actual dev CI/deployment, health,
+  version, GUI and Word before closing. Prod is a separate decision.
+  If safe proof cannot be established, retain comments rather than guess.
+
+**Patch 15 — Word content controls and template boundaries.**
+
+- [ ] Inventory real template examples and synthetic body/nested content
+  controls (`w:sdt`), distinguishing editable authored content from generated,
+  locked, placeholder or protected content. Explicitly decide treatment of
+  unfilled placeholders and protected ranges before changing extraction.
+- [ ] Design stable element identifiers without shifting existing ids.
+  Add only demonstrated safe extraction/rendering/comment-anchor support;
+  align local/global review and LIX scope, both output modes and protection
+  boundaries. Do not silently flatten or edit control wrappers, generated
+  content, fields, locked content or template mechanisms. Unsupported or
+  ambiguous cases remain untouched.
+- [ ] Regress genuine editable text, tables, nested/locked/placeholder controls,
+  protection, existing IDs, accept/reject restoration and Word compatibility;
+  split implementation and release patches after the inventory. See Known
+  issues and the template-elements item.
+
+**Patch 16 — Targeted GUI usability (after 14–15).**
+
+- [ ] Remember explicitly chosen non-sensitive preferences, validating them
+  against current configuration; preserve security defaults. No expansion
+  of API-key or document persistence.
+- [ ] Improve selected-document information and early empty/size/type checks;
+  server validation remains authoritative.
+- [ ] Decide the workflow for named prompt instructions before versioned
+  import/export. Keep locked policy separate; validate schema, size and
+  conflicts, no silent replacement or application, no sensitive settings.
+- [ ] Add targeted GUI regressions and practical evaluation before release.
+  Reassess scope after pilot feedback rather than porting sister-service
+  functionality indiscriminately.
+
+**Parallel pilot and production decision.** Use 3–5 varied, non-sensitive
+real-world reports (including tables/footnotes where relevant). Record useful
+and incorrect suggestions, preservation of meaning and document structure,
+missed clear errors, redundant/global comments, user acceptance, runtime
+and model cost. The 85–90% linguistic usefulness target remains aspirational,
+not a measured quality score. Frozen replay isolates deterministic technical
+changes; repeat live model comparisons because outputs vary. Keep 1.2.5
+under dev evaluation; promote only after the maintainer explicitly approves.
+Defer G3.4 direct global changes, map-reduce, new global categories,
+multi-language support and speculative guard/calibration work until justified
+by concrete pilot results.
 
 The stability and failure-reporting cycles were informed by comparison with the
 sister service JBGtranscription (Transkriberingshjälpen). Keep the two
@@ -75,9 +157,9 @@ for evidence and limitations.
   (one Windows-specific skip), packaged 113 tracked files plus fresh
   build metadata, passed the SHA-256/ZIP checks, authenticated with
   managed identity and deployed to the dev slot.
-- [ ] Record the practical dev smoke test outcome (health, GUI
-  version/commit and a non-sensitive DOCX review/download using the
-  deployed service) when confirmed. Production promotion is separate.
+- Historical practical dev smoke-test details for 1.2.2 were not separately
+  recorded. Superseded as the current release gate by later dev releases;
+  do not infer missing observations. Production promotion is separate.
 
 Sister-service references (do not copy application-specific changes verbatim):
 - [Local start gate and test isolation (15 Dec)](https://github.com/slimebob1975/JBGtranscription/commit/71d0424344ee607c335331e6aa56d565a846c376).
@@ -87,7 +169,7 @@ Sister-service references (do not copy application-specific changes verbatim):
 ### Patch 10 – Safe model preflight and honest failure reporting
 
 **Status:** implementation and maintainer verification of 10A–D/10D.1
-complete. Prepare release 1.2.3 in 10E without further runtime changes.
+complete. Release 1.2.3 was delivered by 10E and dependency fix 10E.1.
 The cycle distinguishes model-access and runtime failures from genuinely
 empty proposal lists and successful technical delivery, while preserving
 the local/global document-integrity checks.
@@ -172,13 +254,9 @@ the local/global document-integrity checks.
   plus build_info.json; artifact download, ZIP/SHA-256 check, Azure Login
   with system-assigned managed identity and OneDeploy to the dev slot
   succeeded. The earlier failed run never deployed 1.2.3.
-- [ ] **10E – Practical dev smoke test.** Check health, version/build
-  metadata, a non-sensitive DOCX review/download (local and global,
-  tracked changes with existing anchors), the optional Word report and
-  normal compact GUI. Open the failure-only modal with simulated details
-  if desired without causing real API failures. Record the outcome before
-  closing the cycle or considering production. Keep the feature branch
-  until technical and practical dev verification are complete.
+- Historical practical dev smoke-test details for 1.2.3 were not separately
+  recorded; technical dev acceptance passed after 10E.1. Later dev releases
+  supersede this checklist as the current release gate.
 
 Sister-service references: [model/key preflight (16 Dec)](https://github.com/slimebob1975/JBGtranscription/commit/3c9c23fa97f0de77f67e805f8f59da4822001968) and [safe error classification and partial results (16 Dec)](https://github.com/slimebob1975/JBGtranscription/commit/6c8dad501e81d431620b3879a0e0b3cc0ecde2c2).
 
@@ -284,7 +362,7 @@ Sister-service references: [model/key preflight (16 Dec)](https://github.com/sli
   successful practical GUI testing; pushed at `0d31797` on
   `feature/repeat-downloads`. Exact Windows counts and separate manual
   partial-result test were not reported. The failure-only modal and one-shot
-  retention remain in 13A. Not merged to dev.
+  retention remain in 13A. Merged together in 13D.
 - [x] **13B – Result retention and repeat endpoint (prepared).** Stop deletion after
   successful delivery, retain only the result and sanitized companion for
   24 hours from publication (not last access), separate abandoned/pending
@@ -299,7 +377,7 @@ Sister-service references: [model/key preflight (16 Dec)](https://github.com/sli
 - [x] **13B – Local gate.** Maintainer reported all checks green after full
   pytest and the requested practical download/re-download check; pushed
   at `6dc390a` on `feature/repeat-downloads`. Exact Windows test counts
-  were not provided. Not merged to dev.
+  were not provided. Merged together in 13D.
 - [x] **13C – Manual download/retry GUI (prepared).** Replace Starta after a completed
   review with Ladda ner igen or Försök ladda ner igen; reuse the current job
   ID/outcome/filename in page memory only. Prevent concurrent attempts,
@@ -311,23 +389,26 @@ Sister-service references: [model/key preflight (16 Dec)](https://github.com/sli
   `792a7b1` on `feature/repeat-downloads`. The prepared offline regression
   included 38 dependency-free GUI cases; exact Windows counts and separate
   observations for the offline retry, partial/expiry cases and Word build
-  were not provided. Not merged to dev.
+  were not provided. Merged together in 13D.
 - [x] **13D – Documentation and VERSION 1.2.5 (prepared).** Close the local
   13A–C history, summarize the fixed-window contract and document the release
   checks. No application, test, dependency, prompt, or workflow changes.
-- [ ] **13D – Local release gate.** Full pytest, review skip reasons, optional
-  Node GUI regression, confirm VERSION 1.2.5 and only the four intended
-  documentation/version paths changed by 13D. Reuse 13A–C practical
-  observations; complete outstanding checks of identical repeated downloads,
-  no new review and Word output where not already verified. Commit/push
-  the feature branch.
-- [ ] **13D – Dev acceptance.** Merge the tested feature branch into updated
-  dev; verify the exact Linux Actions run, digest/ZIP and Azure dev slot,
-  health, config/version, and practical GUI/Word repeat download. Keep
-  production untouched and retain the feature branch until acceptance.
-  Follow README's 1.2.5 checklist; record observed outcomes, not assumptions.
+- [x] **13D – Release merged.** Version 1.2.5 merged to dev at
+  `fb6e593298074fd4617ac354db51eda4956e2a87`. Maintainer confirmed local
+  13A–C tests/GUI before release; a separate 13D Windows pytest count was
+  not supplied. The Linux release gate passed.
+- [x] **13D – Dev technical and practical acceptance.** [The exact Actions
+  run](https://github.com/slimebob1975/JBGLangImprover/actions/runs/50072521538)
+  passed 636 tests (one skip, reason not printed) and 396 subtests; 126
+  tracked files plus fresh build metadata, SHA-256/ZIP verification, Azure
+  Login v3.1.0 via managed identity and OneDeploy to dev passed. No Node 20
+  warning observed. Maintainer confirmed the deployed version worked as
+  expected. Individual health/config responses, exact Word build, and
+  separate offline retry/expiry observations were not provided. Preserve
+  these distinctions; do not invent checklist outcomes. Feature branch may
+  be retired after maintainer review; prod remains unchanged.
 
-### Later candidates from the sister service (not yet committed to release scope)
+### GUI candidates from the sister service (patch 16 planning detail; scope provisional)
 
 - [ ] Remember non-sensitive user preferences, e.g. model, edit level and output choices,
   validated against the current configuration; do not expand persistence of API keys or
@@ -371,16 +452,18 @@ follow-up and global-review roadmap below.
 
 ### Data handling and retention
 
-- [ ] Check where the deployed service stores files (e.g. persistent `/home` storage on Azure App Service), and set `JBG_KEEP_DEBUG_DATA=1` only in the dev environment
+- [ ] Confirm deployed file storage (e.g. persistent `/home` on Azure App Service) and real cleanup/expiry behavior. Keep `JBG_KEEP_DEBUG_DATA` off by default; enable only for explicit, limited, authorized dev troubleshooting and restore the default afterward. Do not expand data retention or introduce application encryption in this cycle.
 
 ### GUI
 
-- [ ] Word-level tracked changes as a post-processing step (decided over a separate "clean version for Word's Compare" mode, since it keeps the motivations and improves the default mode for everyone). After rendering, each of the service's own deletion+insertion pairs is refined with a token diff (`JBGTokenDiffEngine`): unchanged words become plain text again and only the changed words stay as small tracked deletions/insertions, so the user sees exactly what changed, as with Word's Compare. Requirements:
-  - Nothing may be lost: a block is replaced only if "Godkänn alla" and "Avvisa alla" give exactly the same text (including line breaks and tabs) before and after the refinement; otherwise the original block is kept. This invariant is checked per block at run time and in the tests
-  - Only the service's own changes are refined (filter on our author); other authors' tracked changes are never touched
-  - The comment with the motivation must still cover the whole refined change (comment range markers around the first and last refined part)
-  - Formatting of the original runs is kept; revision ids continue after the highest existing id (`JBGRevisionIds`)
-  - Can be turned off with a setting, so the current block mode stays available
+- [X] Word-level tracked changes: addressed through token-diff planning and
+  safe rendering, rather than a separate post-processing pass or Word Compare
+  output mode. Retain lossless text/formatting and accept/reject invariants,
+  other authors' changes, unique revision ids and motivation anchors;
+  retain safe fallback where word-level rendering is not possible. The
+  current GUI default is word-level; the old optional post-processing toggle
+  is not a remaining implementation task. See the rendering diagnostics and
+  frozen replay notes in this backlog and IMPLEMENTATION_NOTES.md.
 - [X] Tracked changes ("Spåra ändringar och infogade kommentarer") is the default result mode in the form and in `/upload/`; the form defaults are pinned by `tests/test_gui_defaults.py`
 - [ ] In the long run, possibly make "Spåra ändringar och infogade kommentarer" the only result mode (it is the default since this patch). The GUI could then be simplified from the two radio buttons to two checkboxes: "Spåra ändringar" and "Infogade kommentarer" (the latter maps to the existing `include_motivations` option, today hidden and always on). Before removing simple markup: check whether anyone depends on it, and decide what the comments checkbox means without tracked changes (simple markup has no comments today)
 - [X] Show "Inloggad som: …" at the top of the page, like the sister service: `/me` returns the name from Azure App Service authentication (header `X-MS-CLIENT-PRINCIPAL-NAME`, URL-decoded, max 200 characters) and `script.js` shows it under the subtitle. Without a login (e.g. locally) the line reads "Inloggad som: okänd användare", like the sister service; if the call fails, the line stays hidden. Display only: the name is never used for authorization
@@ -397,10 +480,10 @@ follow-up and global-review roadmap below.
 
 ### EPIC: Global (document-level) language improvement layer
 
-All current proposals are local (one element, one `old` -> `new`). Add an optional
-second layer that looks at the document as a whole. The layer is off by default,
-runs after the local layer, and must never block or degrade the local result: if
-the global step fails, the run still delivers the locally improved document.
+Local proposals are single-element `old` -> `new` changes. The optional
+global layer is implemented, off by default, and runs alongside local review.
+Global findings are currently comment-only. Preserve usable local results
+and honest partial/failure reporting under the patch 10 runtime contract.
 
 #### Phase 0 - Foundations
 
@@ -439,12 +522,11 @@ the global step fails, the run still delivers the locally improved document.
 #### Phase 3 - Global analyzer (LLM)
 
 - [X] G3.1 New policy file `policy/global_prompt_policy.md` with locked/editable sections and a strict JSON output schema for findings: `category`, `severity`, `element_ids`, `quote`, `description`, `proposal`, optional `old`/`new`, optional `proposed_order`
-- [X] G3.2 New module `JBGGlobalAnalyzerAI.py` that sends a compact outline (headings, element ids, text) to the model; for large documents use map-reduce (per-section digests first, then a whole-document pass) within a token budget
+- [X] G3.2 New module `JBGGlobalAnalyzerAI.py` that sends a compact outline (headings, element ids, text) to the model within a token budget
   - First version: one call for documents up to about 60 000 tokens; longer documents are split at top-level headings and analyzed part by part
 - [ ] G3.2b Map-reduce for very long documents, so repetitions across parts are found (per-part digests, then a whole-document pass)
-- [X] G3.3 Validate findings: all `element_ids` exist, `quote` matches the source text, categories are known, deduplicate against local suggestions
-  - Done except deduplication against local suggestions (only relevant once findings carry `old`/`new`, see G3.4)
-- [ ] G3.3b Drop global findings that an accepted local proposal already fixes. Seen in test run bd418a41: two "Troligt fel" comments on spelling errors ("Stört brister fanns…", "den omorganisiation…") although the local review had already corrected both in its rewrites of the same paragraphs ("Störst", "omorganisation"), so the reader got a tracked change and a comment about the same thing. Rule: after both reviews have finished (they run in parallel), a global `error` finding is dropped when an accepted local proposal in the same element covers the quoted text and its `new` text no longer contains the erroneous part; save it in `<file>_global_findings.json` as rejected with reason `already_fixed_locally`. When the local review misses an error, the global comment remains as a safety net. Consider the same check for `repetition` findings whose quoted passage a local proposal removes entirely
+- [X] G3.3 Validate findings: all `element_ids` exist, `quote` matches the source text, categories are known; deduplication within the global layer. Cross-layer deduplication remains separate (G3.3b).
+- [ ] G3.3b Cross-layer duplicate comments (patch 14). Test run bd418a41 had two "Troligt fel" spelling comments even though the same paragraphs received local corrections ("Störst", "omorganisation"). Preserve the safety-net comment unless the exact relevant local correction demonstrably rendered in the same element; acceptance/planning alone is insufficient. See patch 14A–D for scope, evidence, diagnostics and negative cases. Do not generalize to repetition or semantic/document-level findings without separate evidence and approval.
 - [ ] G3.4 Findings that contain a safe single-element `old`/`new` are converted to `SuggestedChange` (tagged `origin=global`) and go through the existing filter/planner/renderer
 - [X] G3.5 Save `<job>_global_findings.json` next to the other diagnostic files
 
@@ -520,20 +602,20 @@ Finding categories, to be implemented in this order:
 - [X] Rendering of local proposals, both modes (shared module `JBGRunEditing`): (1) data loss — when a run contained text, a line break and more text, a proposal in the later part deleted the earlier part and the line break without any tracked change; positions are now computed in the run's full visible text and unchanged parts are kept; (2) proposals reaching into a hyperlink failed ("Could not resolve changed run span", test run c7c86075); the change is now split per container and the link part is changed inside the link, so the new text stays linked; (3) simple markup failed when the old text ended at a manual line break ("Invalid last_local_end", test run b02ce006); (4) kept text with line breaks or tabs is rebuilt with real `w:br`/`w:tab` elements instead of characters in the text. Rejecting all tracked changes restores the original exactly in every case; outputs pass OOXML schema validation
 - [X] Proposals may not change legal references: a change that touches "6 c §", "1 kap. 6 §", "6 a–c §§" or an SFS number such as "1997:238" is rejected (`legal_reference_changed`) unless the reference is unchanged afterwards, and so is any change that removes a "§". Checked before the similarity exceptions, so "c" -> "b" in "6 c §" is not accepted as a short word swap
 - [X] Version number and GitHub commit under the application title ("Version 1.0.0 · a1b2c3d (dev)", the commit linking to GitHub): the version is in `VERSION`; commit, branch, run number and build time are written to `build_info.json` by `scripts/write_build_info.py` in the build step of both workflows, because the deployed package does not contain `.git`; locally the commit is read from git. `/config` returns the information; it is also saved in the run summary (`app_version`, `app_commit`, `app_environment`) and shown as "Programversion" in "Om klarspråkningen"
-- [X] Data handling and retention (previously files were only deleted at the next upload, and logs kept document excerpts for 30 days): the upload and its JSON files are deleted as soon as the run has finished, also after an error; the result is deleted when it has been downloaded (1 hour at most otherwise); the cleanup runs every 10 minutes through the app's lifespan, not only at the next upload; finished jobs are pruned from memory after 1 hour (unfinished after 24 hours); the logs show text lengths instead of document text (`JBGDataRetention.loggable_text`) for rejected and unsafe proposals, malformed model output and rendering mismatches. `JBG_KEEP_DEBUG_DATA=1` keeps uploads, JSON files and text in the logs for troubleshooting. Documented in the README
+- [X] Data handling and retention (previously files were only deleted at the next upload, and logs kept document excerpts for 30 days): the upload and its JSON files are deleted as soon as the run has finished, also after an error; the original one-hour result fallback and deletion on download were superseded by 13B (published result and sanitized companion available for a fixed 24 hours, regardless of repeat downloads); the cleanup runs every 10 minutes through the app's lifespan, not only at the next upload; finished jobs are pruned from memory after 1 hour (unfinished after 24 hours); the logs show text lengths instead of document text (`JBGDataRetention.loggable_text`) for rejected and unsafe proposals, malformed model output and rendering mismatches. `JBG_KEEP_DEBUG_DATA=1` keeps uploads, JSON files and text in the logs for troubleshooting. Documented in the README
 - [X] Fixes after test run c7c86075 (the first report): (1) removing a final period or colon from a heading passes the similarity check, as the policy requires ("Rubriker får aldrig avslutas med punkt"), when the heading contains that mark only once — 5 proposals recovered; (2) heading detection finds "Rubrik N"/"Heading N" anywhere in a style name, so styles such as "IAF Rubrik 3 numrerad" without an outline level are recognized (10 headings in that report; the other test report is unaffected); (3) unfilled placeholders (XX, ÅÅÅÅ, DD, 20xx, [text in brackets], TODO, "Börja skriva här") may be reported as "Troligt fel" also in the cover area, since a placeholder is never a template convention — "Utgiven: Månad ÅÅÅÅ" and "Katrineholm den DD månad ÅÅÅÅ" are now reported; (4) a repetition whose places are all headings is rejected in code (`repetition_of_headings`), e.g. the same lead-in in several fact boxes
 - [X] Legitimate rewrites rejected as `low_similarity` (test runs 93dbc428, 2991c745). The similarity rules compare characters, not meaning, so two narrow exceptions now apply to both of them (general and footnote/text box): (1) the same date in another form, e.g. `2024-09-24` -> `den 24 september 2024`, with nothing else changed; (2) short word swaps of 1–3 letter-only words with a reasonable length ratio, e.g. `rättslig grund` -> `lagstöd`, `skedde` -> `gjordes`, unless the swap adds or removes a negation (inte, ej, aldrig, ingen …). Re-validating all 30 `low_similarity` rejections from 12 test runs: 3 good proposals recovered (including a comma removal from the previous fix); the 8 still rejected are garbled minus signs, word deletions and colon edits
 - [X] The garbled-text check rejected correct Swedish (test run 2991c745): new texts containing "IAF:s" were rejected as `corrupted_new_text` because of the letter–punctuation–letter pattern. Valid forms are now set aside before the check: genitive after an abbreviation (IAF:s, ST:s), dotted abbreviations followed by a space or punctuation (t.ex., bl.a., fr.o.m.), and web and e-mail addresses. The vowel guess (e.g. "skrift" flagged) is removed. Garbled text such as "kontrollernaVisar", "ut.Nästa" or "re,sultat" is still rejected
 - [X] Removing a comma (`,` -> nothing) or changing it to a semicolon was rejected as `low_similarity`; pure punctuation edits on commas and semicolons now pass the similarity check. Other one-character replacements (e.g. a minus sign replaced by a space) are still rejected
 - [X] Good local proposals were lost by span trimming and the truncation check (test runs ba144f3d and 2cfb505b). Trimming now never cuts inside a word on either the `old` or the `new` side (dots inside abbreviations count as part of the word), and a fragment is detected by where the span lies in the element text instead of by guessing from word length, vowels or punctuation. Now accepted: `bl.a.` -> `bland annat`, `t.ex.` -> `till exempel`, `ha diagranm%` -> `har diagram`, `IAF` -> `Inspektionen för arbetslöshetsförsäkringen (IAF)`, and comma insertions after short words such as `dock` -> `dock,` (all previously rejected). Proposals that only add whitespace are ignored. Real fragments (e.g. `.a.` or `ex.` inside an abbreviation, new text glued onto a neighbouring word) are still rejected
-- [X] Model calls run in parallel: the local review sends at most 4 calls at a time (`JBG_MAX_PARALLEL_MODEL_CALLS`, default 4, 1 = in sequence), and the global review starts right after extraction and runs alongside them. Only the calls run in threads; answers are parsed and validated in chunk order, so proposals come out in the same order as before. Progress shows finished calls ("Klar med 3 av 7 anrop."). A failing call does not stop the others. In test run 2cfb505b the 7 local calls took 4 min 31 s in sequence
+- [X] Model calls run in parallel: the local review sends at most 4 calls at a time (`JBG_MAX_PARALLEL_MODEL_CALLS`, default 4, 1 = in sequence), and the global review starts right after extraction and runs alongside them. Only the calls run in threads; answers are parsed and validated in chunk order, so proposals come out in the same order as before. Progress shows finished calls ("Klar med 3 av 7 anrop."). Originally a failing call did not stop the others; patch 10C superseded this with classified retry/stop scheduling for permanent/shared failures while preserving usable completed work. In test run 2cfb505b the 7 local calls took 4 min 31 s in sequence
 - [X] Local proposals were lost in paragraphs with other authors' pending tracked insertions ("Anchor text mismatch"): body and table-cell paragraphs now use the same text model as the renderers (text in `w:ins` included, `w:del` excluded). Existing comments and tracked changes from other authors are kept in both modes
 - [X] Fully hidden paragraphs (e.g. the template note "Ta ej bort denna avsnittsbrytning!!") are left out of the review and LIX; hidden is resolved as in Word (direct formatting, character style, paragraph style, document defaults). Ids of other paragraphs are unchanged; partly hidden paragraphs are kept as they are. Applies to body paragraphs, table cells and text boxes. Excluded ids are listed in the structure JSON under `excluded`
 - [X] The local review ran twice when the model returned zero suggestions (`save_as_json` re-ran the whole review), doubling time and token cost
 - [X] GUI: the form is unlocked when a run finishes or fails (later reverted, see below)
 - [X] GUI: the form stays locked after a run finishes or fails; a new run requires reloading the page (consistent with the footer hint about Ctrl-Shift-R)
 - [X] `TrackedChangesRenderer` numbers new revisions from the highest revision id already in the document (shared helper `JBGRevisionIds.max_revision_id`, also used by the "Om klarspråkningen" section), so they cannot collide with tracked changes in the original
-- [X] No fixed 5 s pause between API calls: the OpenAI library already retries on rate limits (429), server errors, timeouts and dropped connections, with growing waits and respect for Retry-After. The number of retries is set in one place (`JBGModelClient.MODEL_CALL_MAX_RETRIES = 4`). Saves about 5 s per extra call
+- [X] No fixed 5 s pause between API calls: originally SDK retries replaced it, saving about 5 s per extra call. Patch 10C superseded SDK retries with application-owned bounded retry scheduling and classification; see the patch 10 runtime contract
 - [X] `CommentsRenderer` can anchor a comment to a whole paragraph (`add_paragraph_comment`), not only to tracked revisions (G4.1)
 - [X] "Om klarspråkningen": cached prompt tokens are shown ("varav N återanvända (lägre kostnad)") so the cost is not overestimated
 - [X] LIX: manual line breaks inside a sentence are no longer counted as sentence boundaries

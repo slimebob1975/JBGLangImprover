@@ -871,6 +871,19 @@ dependency-free JavaScript tests. Before merging and accepting dev:
    update; no deployment solely to mark the checklist. Prod promotion is a
    separate decision.
 
+**Recorded outcome (2026-12-17):** `1.2.5` merged to dev at
+`fb6e593298074fd4617ac354db51eda4956e2a87`.
+[Actions run 50072521538](https://github.com/slimebob1975/JBGLangImprover/actions/runs/50072521538)
+passed 636 tests, one skip (reason not printed), and 396 subtests.
+Packaging, SHA-256/ZIP verification, managed-identity login and Azure dev
+deployment succeeded without an observed Node 20 warning. The maintainer
+confirmed the deployed version worked as expected. Separate exact local
+13D test counts, health/config responses, Word build and individual
+offline-retry/expiry observations were not supplied. Dev acceptance is
+closed on the available evidence; continue practical pilot testing before
+a separate production decision. See BACKLOG.md for the next cycles.
+Do not push a documentation-only cleanup to dev merely to redeploy 1.2.5.
+
 ---
 
 ## Tuning the prompts
