@@ -53,7 +53,7 @@ class GuiDefaultsTests(unittest.TestCase):
         self.assertEqual((slider["min"], slider["max"], slider["step"], slider["value"]),
                          ("1", "100", "1", "70"))
         self.assertIn("disabled", slider)  # Aktiveras när /config har laddats
-        self.assertIn("editLevelScope", slider["aria-describedby"])
+        self.assertEqual(slider["aria-describedby"].split(), ["editLevelDescription"])
         script = (ROOT / "static" / "javascript" / "script.js").read_text(encoding="utf-8")
         self.assertEqual(script.count('formData.append("edit_level"'), 2)
         self.assertIn("editLevelConfig.profiles.find", script)
@@ -65,6 +65,13 @@ class GuiDefaultsTests(unittest.TestCase):
         css = (ROOT / "static" / "styles" / "styles.css").read_text(encoding="utf-8")
         self.assertIn('role="tooltip" id="editLevelTooltip"', html)
         self.assertIn('id="editLevelTooltipValue"', html)
+        self.assertIn('id="editLevelDescription"', html)
+        for removed_id in ("editLevelHelp", "editLevelScope"):
+            with self.subTest(removed_id=removed_id):
+                self.assertNotIn(removed_id, html)
+                self.assertNotIn(removed_id, css)
+                self.assertNotIn(removed_id, script)
+        self.assertIn('description.textContent = text;', script)
         self.assertIn('display.textContent = name;', script)
         self.assertIn('slider.setAttribute("aria-valuetext", tooltipValue.textContent)', script)
         self.assertIn(':focus-within .edit-level-tooltip', css)
