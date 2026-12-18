@@ -47,12 +47,10 @@
                 <label for="editLevel">Bearbetningsnivå</label>
                 <div class="edit-level-slider">
                     <input type="range" id="editLevel" min="1" max="100" step="1" value="70" disabled
-                           aria-describedby="editLevelDescription editLevelHelp editLevelScope">
+                           aria-describedby="editLevelDescription">
                     <div class="edit-level-tooltip" role="tooltip" id="editLevelTooltip">
                         <strong id="editLevelTooltipValue" aria-hidden="true">70 av 100 – Noggrann</strong>
                         <p id="editLevelDescription">Föreslår också mindre ändringar för mer exakta formuleringar, bättre flyt och färre onödiga ord.</p>
-                        <p id="editLevelHelp">På högre nivåer föreslås även små förbättringar. Tjänsten ska inte ändra text i onödan.</p>
-                        <p id="editLevelScope">Nivån gäller granskningen av enskilda textavsnitt, inte dokumentet som helhet. Skyddsreglerna gäller alltid.</p>
                     </div>
                 </div>
                 <div class="edit-level-scale"><span aria-hidden="true">Färre ingrepp</span><output id="editLevelDisplay" for="editLevel" aria-hidden="true">Noggrann</output><span aria-hidden="true">Mer ingående</span></div>

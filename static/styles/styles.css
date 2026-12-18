@@ -468,6 +468,3 @@ form button:disabled:hover {
 .edit-level-tooltip p {
     margin: 0.35rem 0 0;
 }
-#editLevelHelp, #editLevelScope {
-    color: #555;
-}
