@@ -20,6 +20,7 @@ try:
     from app.src.JBGReviewFailures import ReviewFailed, ReviewFailure, as_review_failure
     from app.src.JBGProposalDiagnostics import log_skipped_proposal
     from app.src.JBGEditLevel import get_edit_profile, build_local_prompt
+    from app.src.JBGPromptPolicy import compose_cli_prompt
     from app.src.JBGModelAssessment import summarize_assessments
     from app.src.JBGQualityGuards import summarize_quality_guards
     from app.src.JBGBuildInfo import get_build_info
@@ -44,6 +45,7 @@ except ModuleNotFoundError:
     from JBGReviewFailures import ReviewFailed, ReviewFailure, as_review_failure
     from JBGProposalDiagnostics import log_skipped_proposal
     from JBGEditLevel import get_edit_profile, build_local_prompt
+    from JBGPromptPolicy import compose_cli_prompt
     from JBGModelAssessment import summarize_assessments
     from JBGQualityGuards import summarize_quality_guards
     from JBGBuildInfo import get_build_info
@@ -736,15 +738,11 @@ def main():
     if len(sys.argv) == 8:
         temperature = float(sys.argv[7])
 
-    with open(policy_path, encoding="utf-8") as f:
-        base_prompt = f.read().strip()
-
-    full_prompt = base_prompt
-    if custom_path and os.path.exists(custom_path):
-        with open(custom_path, encoding="utf-8") as f:
-            custom = f.read().strip()
-        if custom:
-            full_prompt += "\n\n" + custom
+    try:
+        full_prompt = compose_cli_prompt(policy_path, custom_path)
+    except (OSError, ValueError):
+        print("Kunde inte läsa eller validera promptinstruktionen.", file=sys.stderr)
+        sys.exit(1)
 
     logger = logging.getLogger("jbg-language-improver")
     logger.setLevel(logging.INFO)

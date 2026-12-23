@@ -79,7 +79,7 @@ REVIEW_GUARDRAILS = (
 def build_local_prompt(base_prompt: str, level: Optional[int]) -> str:
     profile = get_edit_profile(level)
     if profile is None:
-        return base_prompt
+        return base_prompt + "\n\n" + REVIEW_GUARDRAILS
     return (
         base_prompt + "\n\n## Bearbetningsnivå (lokal granskning)\n"
         + f"Önskad ingreppsnivå: {level}/100 (1 = minst, 100 = mest ingående).\n"

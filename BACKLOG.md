@@ -27,9 +27,9 @@ the Word content-control cycle (former 15) becomes 16, and remaining GUI
 usability (former 16) becomes 17. Historical 14-Plan records retain their
 original numbering; the plan below supersedes them.
 
-**This is a documentation-only planning patch (14-Plan.1).** VERSION stays
-1.2.5; current local/global policies, GUI, backend, tests and workflows
-are unchanged. Prepare the implementation on `feature/prompt-variants`
+**14-Plan.1 was a documentation-only planning patch.** It was tested
+(635 passed, 2 expected Windows skips, 385 subtests and 38 GUI cases),
+committed and pushed. VERSION remains 1.2.5 during implementation. Prepare the implementation on `feature/prompt-variants`
 from current dev; keep it separate from production until the next dev
 release is approved. A dev push triggers deployment even for docs-only
 changes; merge the plan separately only if the maintainer chooses to.
@@ -48,7 +48,7 @@ Relevant sister-service sources:
 [static/index.html](https://github.com/slimebob1975/JBGtranscription/blob/dev/static/index.html)
 and [static/javascript/script.js](https://github.com/slimebob1975/JBGtranscription/blob/dev/static/javascript/script.js).
 
-- [ ] **14A – Isolate common non-editable policy and preserve the baseline.**
+- [x] **14A – Isolate common non-editable policy and preserve the baseline (prepared).**
   Inventory the actual prompt assembly in `app/main.py`,
   `policy/prompt_policy.md`, `JBGEditLevel.py` and the model assessment
   suffix. The current policy has locked role/input/output sections, but
@@ -71,6 +71,11 @@ and [static/javascript/script.js](https://github.com/slimebob1975/JBGtranscripti
   conflicts; code safeguards remain authoritative and unchanged. No
   weakening guards or adding a separate model call. No global prompt,
   category, or rendering change.
+  Implementation details and deliberate assembly differences are recorded
+  in IMPLEMENTATION_NOTES.md; the old combined prompt is a test fixture.
+  Legacy omitted/blank text still means no editorial instructions; the
+  mandatory contract remains. 14B will address default resolution.
+  Maintainer acceptance (full pytest, GUI/Word smoke test) remains pending.
 - [ ] **14B – Server-owned catalog and two built-in defaults.** Establish
   a single source of truth for stable ids, Swedish labels/descriptions,
   versions, exactly one default, and editable texts (e.g. a manifest with

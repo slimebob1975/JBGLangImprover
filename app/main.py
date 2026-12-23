@@ -26,6 +26,7 @@ from app.src.JBGOpenAIPreflight import FAILURES, check_openai_model, validate_mo
 from app.src.JBGReviewFailures import (FAILURES as REVIEW_FAILURES, ReviewFailure, ReviewFailed, as_review_failure)
 from app.src.JBGReviewOutcome import sanitize_review_details
 from app.src.JBGEditLevel import MIN_LEVEL, MAX_LEVEL, edit_level_config, get_edit_profile
+from app.src.JBGPromptPolicy import load_prompt_parts, assemble_local_prompt
 import uuid
 
 KEEP_FILES_DAYS = 0
@@ -70,55 +71,9 @@ def setup_run_logger(log_path):
 
     return logger
 
-def load_prompt_parts(prompt_path):
-    """
-    Splits the prompt policy into editable and locked parts cleanly.
-    Removes all comment markers like <!-- START_EDITABLE -->, <!-- START_LOCKED -->, etc.
-    """
-    with open(prompt_path, encoding="utf-8") as f:
-        content = f.read()
-
-    start_edit = content.find("<!-- START_EDITABLE -->")
-    end_edit = content.find("<!-- END_EDITABLE -->")
-
-    if start_edit == -1 or end_edit == -1:
-        raise ValueError("Prompt policy missing START/END_EDITABLE markers!")
-
-    # Extract parts
-    editable_part = content[start_edit + len("<!-- START_EDITABLE -->"):end_edit].strip()
-    locked_part_before = content[:start_edit].strip()
-    locked_part_after = content[end_edit + len("<!-- END_EDITABLE -->"):].strip()
-
-    # Remove any other markers inside locked parts
-    for marker in ["<!-- START_LOCKED -->", "<!-- END_LOCKED -->",
-                   "<!-- START_EDITABLE -->", "<!-- END_EDITABLE -->"]:
-        locked_part_before = locked_part_before.replace(marker, "").strip()
-        locked_part_after = locked_part_after.replace(marker, "").strip()
-
-    return editable_part, locked_part_before, locked_part_after
-
 def _normalize_prompt(text: str) -> str:
     """Jämförelse utan hänsyn till radslut och blanksteg (textarea ändrar ofta dessa)."""
     return " ".join((text or "").split())
-
-def validate_prompt(editable_part: str):
-    """
-    Validates the user-edited prompt to ensure it does not accidentally include forbidden system markers.
-    Raises ValueError if illegal markers are found.
-    """
-    forbidden_tags = [
-        "<!-- START_EDITABLE -->",
-        "<!-- END_EDITABLE -->",
-        "<!-- START_LOCKED -->",
-        "<!-- END_LOCKED -->",
-    ]
-
-    for tag in forbidden_tags:
-        if tag in editable_part:
-            raise ValueError(f"❌ Forbidden tag '{tag}' found in editable prompt area!")
-
-    return True  # If OK
-
 
 # We are using FastAPI for the backend
 # ---------------------------------------------------------------------------
@@ -308,16 +263,16 @@ async def upload_file(
     if not await run_in_threadpool(valid_word_upload, file):
         return reject_upload("upload_file_invalid")
 
-    # Assemble and validate exactly the same prompt, but before any job
-    # or API metadata call. The prompt itself is never sent in preflight.
+    # Assemble the server-owned common policy before any job or API
+    # metadata call. The prompt itself is never sent in preflight.
+    # Keep the existing blank/omitted override contract until 14B.
     editable_part = editable_prompt.strip()
     try:
         default_editable, locked_before, locked_after = load_prompt_parts(os.path.join(BASE_DIR, "policy", "prompt_policy.md"))
     except (OSError, ValueError):
         return reject_upload("upload_unavailable")
-    full_prompt = f"{locked_before}\n\n{editable_part}\n\n{locked_after}"
     try:
-        validate_prompt(full_prompt)
+        full_prompt = assemble_local_prompt(locked_before, editable_part, locked_after)
     except ValueError:
         return reject_upload("upload_prompt_invalid")
     prompt_customized = _normalize_prompt(editable_part) != _normalize_prompt(default_editable)

@@ -1484,3 +1484,44 @@ The full approved implementation/test plan is in BACKLOG.md.
 No source, policy, GUI, tests, dependencies, workflows or VERSION changes.
 Use the prompt-variants feature branch for implementation; no automatic
 merge, deployment or prod promotion.
+
+
+## Patch 14A – Common local prompt contract (2026-12-23)
+
+Base: feature/prompt-variants at
+`975c812b6faeca91ae5907ccbb63ae5b85e047af` (14-Plan.1). VERSION 1.2.5.
+The actual previous combined policy (before level and model assessment
+suffixes) is preserved in tests/fixtures/local_prompt_baseline_1_2_5.txt.
+The locked role and original input/output/JSON/motivation contract are
+unchanged. The IAF editorial goal, style, tone and perspective remain
+verbatim; terminology (correcting the typo arbetslöshetkassorna),
+protected names/titles/references/templates, threshold, scope and
+conditions for larger rewrites have moved into the canonical suffix.
+Explicit priority, precision, input-as-data, exact local anchoring,
+preservation of existing Word formatting and no extraneous delivery
+text clarify the common contract. These format rules are the compatible
+parts of the communicator's format instructions, not a requirement to
+strip existing formatting or explanations for edits. The full language
+pilot and prompt catalog are deferred to 14B. The changed order and new
+wording can affect real model output; frozen proposals test technical
+behavior, not model equivalence.
+
+JBGPromptPolicy strictly parses the canonical three-section policy and
+assembles it server-side for uploads and both CLI entry points. Marker
+injection is rejected; this is format validation, not a promise of
+general prompt-injection immunity. The unreferenced malformed legacy
+policy template is now an editable-only example. CLI custom marked
+files contribute only editable content; plain files contribute their
+text, with optional additions before the locked suffix. Old HTTP clients
+with omitted/blank text retain empty editorial semantics until 14B.
+Common edit-level guardrails now also apply without a selected level;
+there is still no profile/assessment of a nonexistent level. Existing
+global review, deterministic checks, planners and renderer code are
+unchanged. No extra model call, GUI change, workflow or dependency change.
+
+Regression coverage checks baseline text, precedence/structure, rejected
+markers, HTTP and CLI assembly, legacy/no-level behavior and frozen
+allowed/protected proposals in both Word modes. Local maintainer full
+pytest, actual GUI/Word smoke test and later comparative real model
+evaluation remain acceptance gates. The 1.2.5 dev/prod deployments
+remain untouched.

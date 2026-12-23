@@ -8,7 +8,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 from tests.runtime_isolation import ROOT
-from app.src.JBGEditLevel import get_edit_profile, edit_level_config, build_local_prompt, PROMPT_PROFILES
+from app.src.JBGEditLevel import get_edit_profile, edit_level_config, build_local_prompt, PROMPT_PROFILES, REVIEW_GUARDRAILS
 from app.src.JBGLanguageImprover import JBGLanguageImprover
 from app.src.JBGModelClient import ReviewParts
 from app.src.JBGReviewFailures import ReviewFailure, ReviewFailed
@@ -84,8 +84,8 @@ def test_local_prompt_profile(level):
     assert 'Skyddsregler' in result or 'skyddsregler' in result
 
 
-def test_legacy_prompt_is_exactly_unchanged():
-    assert build_local_prompt(' original\n', None) == ' original\n'
+def test_legacy_prompt_has_common_guardrails_but_no_level_profile():
+    assert build_local_prompt(' original\n', None) == ' original\n\n\n' + REVIEW_GUARDRAILS
 
 
 @pytest.mark.parametrize('applied', [True, False])

@@ -222,15 +222,37 @@ Terminology rules currently include: prefer `a-kassor`/`a-kassorna` over `arbets
 
 ```markdown
 <!-- START_LOCKED -->
-Stable role, input/output and JSON-format requirements.
+Stable role.
 <!-- END_LOCKED -->
 
 <!-- START_EDITABLE -->
-Klarspråk rules, terminology rules and tuning instructions.
+Editorial klarspråk preferences (aim, style, tone and perspective).
 <!-- END_EDITABLE -->
+
+<!-- START_LOCKED -->
+Common protections, IAF terminology, threshold and local scope,
+format/anchor requirements, input/output and JSON contract.
+<!-- END_LOCKED -->
 ```
 
-The locked parts hold the stable contract (role, input format, output format); the editable part holds the klarspråk rules and is shown in the form, where the user can adjust it for a single run. The run summary records whether the prompt was customized.
+The server composes the canonical locked sections around the editable text.
+Only the editable section is shown in the existing form; protected names,
+references, templates, mandatory terminology and other common rules cannot
+be removed by editing this field. The selected edit-level profile and
+model assessment instructions are added as before; common edit-level
+guardrails also apply when no level is supplied. These are instructions
+to the model, not guarantees: deterministic checks and rendering
+safeguards remain authoritative. The run summary records whether the
+editorial prompt was customized. In 14A the existing API still treats
+omitted or blank editable text as empty; default/variant selection is
+introduced in 14B. Global review is unaffected.
+
+Both local CLI entry points use the same canonical locked policy. A
+supplied plain Markdown file provides editorial text; a well-formed
+three-section policy file provides only its editable section. An optional
+additional file is inserted before the final locked section. Malformed
+section markers are rejected. `policy/prompt_policy_template.md` is an
+editable-only example.
 
 ### Input and output
 
