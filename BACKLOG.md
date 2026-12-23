@@ -196,9 +196,15 @@ and [static/javascript/script.js](https://github.com/slimebob1975/JBGtranscripti
   name in a separate modal when saving a new record. Save requires
   valid modified text; update additionally requires a linked saved
   record and preserves its name. Reverting disables both actions.
-  Repeat full pytest and practical GUI checks for 14D.1; release-level
-  Word/iframe checks remain. Version 1.2.5 unchanged; keep
-  feature/prompt-variants until 14E.
+  Maintainer confirmed full pytest and practical GUI testing of
+  14D/14D.1 and committed/pushed at `627a66c2bbc079108475226ce6be85a0bb73814f`.
+  Follow-up 14D.2 (prepared): main form shows Anpassad: [name] for
+  the applied named personal instruction; append (ändrad) when the
+  applied text differs from the stored record at Klar. Do not send
+  the name to the server or change applied state before Klar.
+  Repeat full pytest and GUI checks; release-level Word/iframe
+  checks remain. Version 1.2.5 unchanged; keep feature/prompt-variants
+  until 14E.
 - [ ] **14E – Verification, documentation and release.** Full local pytest,
   dependency-free GUI regressions (selection, editor apply/cancel/reset,
   save/delete, conflicting imports, failure recovery, locks and storage)

@@ -816,7 +816,9 @@ function assertReady(result, label) {
     assert.equal(h.snapshot().library.saveDisabled, true);
     assert.equal(h.snapshot().library.updateDisabled, true);
     h.apply();
+    assert.equal(h.snapshot().prompt.status, "Anpassad: Min profil");
     await h.submit();
+    assert.equal(h.snapshot().prompt.status, "Anpassad: Min profil");
     assert.equal(h.snapshot().submitted[0].editable_prompt, "Min instruktion");
     assert.equal(h.snapshot().submitted[0].prompt_id, IAF);
     assert.equal(h.snapshot().submitted[0].expected_prompt_version, version(IAF));
@@ -1068,6 +1070,66 @@ function assertReady(result, label) {
     releaseRead(bytes.buffer); await pendingRead;
     assert.equal(h.snapshot().library.confirm, false);
     assert.equal(h.snapshot().storageWrites.length, 0);
+    cases++;
+
+    // The main form displays the applied name, not merely a saved,
+    // highlighted or loaded draft. Names never enter submitted form data.
+    h = await openLibrary(raw([record(1, "<img onerror=alert(1)>"), record(2)]));
+    h.selectSaved(record(1).id); h.loadSaved();
+    assert.equal(h.snapshot().prompt.status, "Standardtext");
+    h.apply();
+    assert.equal(h.snapshot().prompt.status, "Anpassad: <img onerror=alert(1)>");
+    h.openEditor(); h.selectSaved(record(2).id); h.loadSaved();
+    assert.equal(h.snapshot().prompt.status, "Anpassad: <img onerror=alert(1)>");
+    h.cancelEditor();
+    assert.equal(h.snapshot().prompt.status, "Anpassad: <img onerror=alert(1)>");
+    h.openEditor(); h.edit("Ändrad text"); h.apply();
+    assert.equal(h.snapshot().prompt.status, "Anpassad: <img onerror=alert(1)> (ändrad)");
+    h.openEditor(); h.updateSaved(); h.confirmLibrary();
+    assert.equal(h.snapshot().prompt.status, "Anpassad: <img onerror=alert(1)> (ändrad)");
+    h.apply();
+    assert.equal(h.snapshot().prompt.status, "Anpassad: <img onerror=alert(1)>");
+    await h.submit();
+    assert.equal(h.snapshot().submitted[0].editable_prompt, "Ändrad text");
+    assert.equal(Object.values(h.snapshot().submitted[0]).includes("<img onerror=alert(1)>"), false);
+    cases++;
+
+    h = await openLibrary();
+    h.edit("Min tillfälliga text"); h.apply();
+    assert.equal(h.snapshot().prompt.status, "Anpassad instruktion");
+    h.openEditor(); h.saveNew(); h.nameSaved("Min profil"); h.confirmLibrary();
+    assert.equal(h.snapshot().prompt.status, "Anpassad instruktion");
+    h.apply(); assert.equal(h.snapshot().prompt.status, "Anpassad: Min profil");
+    h.openEditor(); h.reset(); h.cancelEditor();
+    assert.equal(h.snapshot().prompt.status, "Anpassad: Min profil");
+    h.openEditor(); h.reset(); h.apply();
+    assert.equal(h.snapshot().prompt.status, "Standardtext");
+    cases++;
+
+    h = await openLibrary(raw([record(1)]));
+    h.selectSaved(record(1).id); h.loadSaved(); h.apply();
+    h.openEditor(); h.deleteSaved(); h.confirmLibrary();
+    // Removing the library record doesn't change the applied snapshot.
+    assert.equal(h.snapshot().prompt.status, "Anpassad: Instruktion 1");
+    h.apply();
+    assert.equal(h.snapshot().prompt.status, "Anpassad instruktion");
+    assert.equal(h.snapshot().prompt.kind, "custom");
+    cases++;
+
+    h = await openLibrary(raw([record(1, "Äldre sparad standard", IAF, standard(IAF))]));
+    h.selectSaved(record(1).id); h.loadSaved(); h.apply();
+    assert.equal(h.snapshot().prompt.status, "Anpassad: Äldre sparad standard");
+    await h.submit();
+    assert.equal(Object.hasOwn(h.snapshot().submitted[0], "editable_prompt"), false);
+    assert.equal(Object.values(h.snapshot().submitted[0]).includes("Äldre sparad standard"), false);
+    cases++;
+
+    h = await openLibrary(raw([record(1)]));
+    h.selectSaved(record(1).id); h.loadSaved(); h.apply();
+    h.changePrompt(PILOT); h.cancelSwitch();
+    assert.equal(h.snapshot().prompt.status, "Anpassad: Instruktion 1");
+    h.changePrompt(PILOT); h.confirmSwitch();
+    assert.equal(h.snapshot().prompt.status, "Standardtext");
     cases++;
 
     assert.equal(unexpectedStorageWrites, 0);

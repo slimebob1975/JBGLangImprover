@@ -197,8 +197,13 @@ class LocalPromptEditor {
     renderApplied() {
         this.select.value = this.applied.variant.id;
         this.description.textContent = this.applied.variant.description;
-        this.state.dataset.kind = this.applied.customized ? "custom" : "standard";
-        this.state.textContent = this.applied.customized ? "Anpassad instruktion" : "Standardtext";
+        const {customized, savedName, savedTextDiffers} = this.applied;
+        this.state.dataset.kind = customized || savedName ? "custom" : "standard";
+        // Display the applied snapshot, never the highlighted library entry
+        // or a subsequent edit of the draft. Names remain browser-local.
+        this.state.textContent = savedName
+            ? `Anpassad: ${savedName}${savedTextDiffers ? " (ändrad)" : ""}`
+            : customized ? "Anpassad instruktion" : "Standardtext";
         this.syncControls();
     }
 
@@ -336,8 +341,10 @@ class LocalPromptEditor {
         }
         const text = normalizeEditorialPrompt(this.text.value);
         const variant = this.draftVariant;
+        const linked = this.library.linked();
         this.applied = Object.freeze({variant, text, customized: text !== variant.editable_prompt,
-            originVersion: this.draftOriginVersion, savedId: this.draftSavedId});
+            originVersion: this.draftOriginVersion, savedId: linked?.id ?? null,
+            savedName: linked?.name ?? null, savedTextDiffers: !!linked && text !== linked.text});
         this.dismissEditor();
         this.renderApplied();
     }

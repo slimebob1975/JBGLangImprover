@@ -1731,3 +1731,25 @@ and asynchronous import interaction. Practical browser layout and
 keyboard tests must be repeated by the maintainer. Apply to the exact
 14D file state before committing the combined change (or to the exact
 committed equivalent).
+
+
+## Patch 14D.2 – Applied personal instruction name (2026-12-23)
+
+Base: 14D/14D.1, feature/prompt-variants at
+`627a66c2bbc079108475226ce6be85a0bb73814f`. Maintainer confirmed
+full pytest and successful practical GUI testing of both patches.
+At the maintainer's request the main form status now shows
+Anpassad: [name] for an explicitly applied named personal instruction.
+Capture the name and whether the draft differs from its stored text
+in the applied page-memory snapshot at Klar, not during loading,
+saving, highlighting or changing a draft. Append (ändrad) if the
+applied named text differs from its saved text. An unnamed edit
+still displays Anpassad instruktion; resetting to the built-in and
+applying or switching variants removes the name. Cancel preserves
+the applied snapshot. Deleting a record does not change the snapshot
+until Klar applies the now unlinked draft. Old named records with
+standard-equivalent text retain the name but do not send an override.
+Names are rendered as text and never transmitted in submission data.
+No storage schema, policy, API, Word output, workflow or VERSION
+changes. Regression tests cover the applied name, unsaved edits,
+save without apply, reversion, deletion, switch, and submission.

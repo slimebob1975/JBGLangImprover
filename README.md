@@ -307,8 +307,10 @@ silently switching editorial/common versions on an already-open page.
 The compact dropdown starts each fresh page at IAF-standard. Select
 **IAF-standard** or **Kommunikatör standard** and use **Redigera
 promptinstruktioner** to open the native modal editor. The main form
-shows Standardtext or Anpassad instruktion; the editor identifies
-the built-in and its version. The 12,000-code-point limit and
+shows Standardtext, Anpassad instruktion for an unnamed customization,
+or Anpassad: [name] for an applied named personal instruction.
+If the applied text differs from that saved version, append (ändrad).
+The editor identifies the built-in and its version. The 12,000-code-point limit and
 validation come from the server catalog; invalid or blank drafts
 cannot be applied.
 
