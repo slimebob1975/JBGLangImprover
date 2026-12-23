@@ -3,6 +3,8 @@
 ## Release status and next development cycles (priority order)
 
 Version 1.2.5 is the latest accepted dev **and prod** release.
+Version 1.2.6 is prepared on feature/prompt-variants in 14E; dev
+release acceptance and subsequent prod promotion have not occurred.
 The original 13D release was verified on 2026-12-17 at `fb6e593`
 ([dev Actions run 50072521538](https://github.com/slimebob1975/JBGLangImprover/actions/runs/50072521538)).
 After the 14-Plan documentation update and 13E compact edit-level tooltip,
@@ -14,7 +16,7 @@ both completed build and deployment successfully. The prod Linux gate
 reported 636 passed, one skipped, and 398 subtests passed. The maintainer
 confirmed practical success in both deployments. Patch 13 is closed;
 see its history and IMPLEMENTATION_NOTES.md. No further prod change is
-authorized by this planning patch.
+authorized by patch 14.
 
 ### Next cycles — revised scope and priority (2026-12-23)
 
@@ -29,7 +31,7 @@ original numbering; the plan below supersedes them.
 
 **14-Plan.1 was a documentation-only planning patch.** It was tested
 (635 passed, 2 expected Windows skips, 385 subtests and 38 GUI cases),
-committed and pushed. VERSION remains 1.2.5 during implementation. Work
+committed and pushed. VERSION remained 1.2.5 through 14A–D.2. Work
 on `feature/prompt-variants` from current dev; keep it separate from
 production until the next dev release is approved. A dev push triggers deployment even for docs-only
 changes; merge the plan separately only if the maintainer chooses to.
@@ -157,7 +159,7 @@ and [static/javascript/script.js](https://github.com/slimebob1975/JBGtranscripti
   practical GUI testing and committed/pushed 14C at
   `55ed71a85346199b69d1317ea8568b7839387f80`. Individual Word/iframe
   observations and test counts were not reported; release checks remain.
-- [x] **14D – Named saved instructions and versioned import/export (prepared).** Permit
+- [x] **14D – Named saved instructions and versioned import/export (accepted).** Permit
   explicit save-as, select, update with confirmation, delete and reset in
   the editor. Each personal saved instruction stores its validated text,
   display name and originating built-in id/version where relevant.
@@ -190,7 +192,7 @@ and [static/javascript/script.js](https://github.com/slimebob1975/JBGtranscripti
   Storage changes observed since opening are rejected without overwrite;
   unavailable/corrupt storage does not prevent one-off editing.
   Maintainer confirmed full pytest and successful practical GUI testing
-  of 14D. Follow-up 14D.1 (prepared): simplify the expandable library
+  of 14D. Follow-up 14D.1 (accepted): simplify the expandable library
   to load/delete/import/export, show the linked name below the draft,
   place Spara/Uppdatera between reset and cancel, and prompt for the
   name in a separate modal when saving a new record. Save requires
@@ -198,14 +200,15 @@ and [static/javascript/script.js](https://github.com/slimebob1975/JBGtranscripti
   record and preserves its name. Reverting disables both actions.
   Maintainer confirmed full pytest and practical GUI testing of
   14D/14D.1 and committed/pushed at `627a66c2bbc079108475226ce6be85a0bb73814f`.
-  Follow-up 14D.2 (prepared): main form shows Anpassad: [name] for
+  Follow-up 14D.2 (accepted): main form shows Anpassad: [name] for
   the applied named personal instruction; append (ändrad) when the
   applied text differs from the stored record at Klar. Do not send
   the name to the server or change applied state before Klar.
-  Repeat full pytest and GUI checks; release-level Word/iframe
-  checks remain. Version 1.2.5 unchanged; keep feature/prompt-variants
-  until 14E.
-- [ ] **14E – Verification, documentation and release.** Full local pytest,
+  Maintainer confirmed full pytest and practical GUI checks for 14D.2,
+  committed/pushed at `569abf1380ef616579c8f9f7d9c6285fffaf682d`.
+  Exact individual test counts and Word/iframe observations were not
+  supplied. Version remained 1.2.5 through 14D.2.
+- [x] **14E – Verification, documentation and release (candidate prepared).** Full local pytest,
   dependency-free GUI regressions (selection, editor apply/cancel/reset,
   save/delete, conflicting imports, failure recovery, locks and storage)
   and actual dev CI/deployment. Use frozen inputs and mock model responses
@@ -223,6 +226,24 @@ and [static/javascript/script.js](https://github.com/slimebob1975/JBGtranscripti
   IMPLEMENTATION_NOTES, BACKLOG and VERSION (candidate 1.2.6) only when
   accepted; verify health/config, version, GUI and actual Word documents
   in dev before closure. Prod promotion is a separate decision.
+  Implementation: VERSION 1.2.6; added a frozen release matrix with
+  eight prompt paths, 16 levels (including legacy None, all band
+  boundaries and interior values) and both Word modes, 256 real
+  mock-response pipeline cases with global review. Assert exact system
+  prompts, unchanged 1.2.5 global policy digest/input, local accepted and
+  rendered counts, protected/ambiguous source text, comments, both Word
+  projections, and metadata. No runtime application, policy, workflow,
+  or retention changes in 14E other than VERSION. The voluntary
+  `scripts/compare_prompt_variants.py` defaults to an offline dry run;
+  explicit confirmed live execution compares the frozen 1.2.5 prompt
+  with the two current standards on the same current pipeline. It
+  records hashes, run settings, results, counts, coverage, usage and
+  elapsed time; it does not judge quality automatically. See README.
+  Local full pytest and practical verification of the candidate,
+  paired live quality comparison, exact dev CI/deployment and actual
+  dev health/config/GUI/Word checks remain open release gates.
+  Keep feature/prompt-variants until dev acceptance; do not promote
+  prod without a separate decision.
 
 **Adaptation decisions for the two communicator documents (approved direction,
 final wording to be reviewed in 14A–B).**

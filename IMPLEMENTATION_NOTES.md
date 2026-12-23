@@ -1753,3 +1753,62 @@ Names are rendered as text and never transmitted in submission data.
 No storage schema, policy, API, Word output, workflow or VERSION
 changes. Regression tests cover the applied name, unsaved edits,
 save without apply, reversion, deletion, switch, and submission.
+
+
+## Patch 14E – Release candidate 1.2.6 (2026-12-23)
+
+Base: feature/prompt-variants at
+`569abf1380ef616579c8f9f7d9c6285fffaf682d` (14D.2).
+Maintainer confirmed full pytest and practical GUI testing of 14D.2,
+committed/pushed. Individual test counts and detailed Word observations
+were not reported. Prior 14A–D.1 user confirmations are recorded above.
+
+VERSION 1.2.6; accepted dev and prod remain 1.2.5 at
+`8170d5d74fa0a430aa39391721ef84edf4b8519f`. The 14E patch itself
+changes documentation, VERSION, regression tests and an opt-in
+comparison tool only. No application, prompt policy, GUI, data
+retention, dependency, packaging or workflow change beyond version.
+
+The frozen release matrix passes the same seven local proposals and
+one global finding through the actual current model-message, filter,
+planning and DOCX-rendering pipeline with mocked responses. Eight
+paths: frozen 1.2.5 baseline, legacy omitted/blank/custom, IAF
+standard/custom and Kommunikatör standard/custom. Sixteen level
+settings (None plus five representative in-band levels and all
+boundaries/endpoints), two Word modes = 256 cases. It checks full
+local system message, selected level/profile and assessment suffix,
+unchanged global system/user inputs, one local and one global call,
+complete coverage, one accepted/planned/applied safe change, no
+alteration of legal/template/semantic/name or missing/ambiguous
+anchors, original bytes and accept/reject text projections (simple
+markup's deliberate separator is excluded from the projection),
+global and local comments as appropriate, DOCX ZIP integrity and
+trusted variant/policy metadata without raw overrides. The deployed
+1.2.5 global policy source blob was verified against GitHub at the
+accepted SHA: cc568e2fd125f60904869e8df095214f8227e2d6. Its system
+message SHA-256 is pinned in the regression test.
+
+The optional scripts/compare_prompt_variants.py implements a
+matched live experiment with frozen 1.2.5 baseline and the two
+standards on the same current rendering/guard pipeline, not a
+previous-binary performance comparison. Dry run by default;
+3–5 distinct approved non-sensitive DOCX inputs, fixed model,
+level and temperature; 2 repetitions by default, order rotated.
+Explicit --run --confirm-non-sensitive and metadata preflight
+required. Uses a hidden key prompt or process-local environment key,
+never persists it; local output only outside the repo, source copies
+and intermediate files temporary; debug text/capture disabled.
+Stores hashes, metadata, counts, coverage, token usage, elapsed
+seconds and actual result/summary. Stops at the first incomplete
+review; no automatic continuation or silent substitution. Six
+offline tests check planning, dry run, consent, preflight, failure
+and mocked real pipeline output. No actual model call has been made
+by patch preparation or test suite. Live comparison and manual
+Word/GUI/iframe checks are separate from synthetic regression tests.
+
+Release acceptance remains open: full Windows pytest and practical
+candidate smoke test, live paired quality observations (no automatic
+quality or billing claim), exact dev Actions build and deployment,
+health/config/version and real Word/GUI verification. Follow README
+checklist. Retain feature/prompt-variants until dev acceptance.
+Prod promotion is a later separately authorized action.

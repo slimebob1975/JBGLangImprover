@@ -86,13 +86,28 @@ function harness(outcome, details, header = outcome, initialOptions = {}) {
             .map(name => element(name, {checked: false, value: name === "trackedChanges" ? "tracked" : ""}))
     ];
     for (const name of ["promptVariantDescription", "promptVariantState", "promptEditorBase",
-        "promptEditorText", "promptEditorCount", "promptEditorError", "promptEditorApply",
+        "promptEditorCount", "promptEditorError", "promptEditorApply",
         "promptEditorReset", "promptEditorCancel", "promptSwitchMessage", "promptSwitchCancel",
         "promptSwitchConfirm", "promptLibraryPanel", "promptSavedSelect", "promptSavedName",
         "promptSavedLoad", "promptSavedDelete", "promptSavedSave", "promptSavedUpdate",
         "promptSavedImport", "promptSavedExport", "promptLibraryCount", "promptLibraryStatus",
         "promptLibraryConfirmTitle", "promptLibraryConfirmMessage", "promptLibraryConfirmApply",
         "promptLibraryConfirmCancel", "promptLibraryNameEntry", "promptNewName", "promptLibraryNameError"]) element(name);
+    // Model a textarea whose value assignment and focus can leave the caret
+    // and scrollbar at the end. Real layout is checked separately in the GUI.
+    element("promptEditorText", {
+        _value: "", selectionStart: 0, selectionEnd: 0, scrollTop: 0, scrollLeft: 0,
+        get value() {return this._value;},
+        set value(value) {
+            this._value = value;
+            this.selectionStart = this.selectionEnd = value.length;
+        },
+        focus() {
+            state.focus = "promptEditorText";
+            this.scrollTop = this.selectionStart ? 500 : 0;
+        },
+        setSelectionRange(start, end) {this.selectionStart = start; this.selectionEnd = end;}
+    });
     element("promptSavedFile", {files: [], click() {}});
     for (const name of ["promptEditorDialog", "promptSwitchDialog", "promptLibraryConfirmDialog"]) {
         element(name, {open: false,
@@ -246,6 +261,10 @@ function harness(outcome, details, header = outcome, initialOptions = {}) {
         exportLibrary: () => fire("promptSavedExport", "click"),
         setStorageRaw: raw => {storageRaw = raw;},
         setStorageWriteError: error => {storageWriteError = error;},
+        scrollEditor: (top, left = 0) => {
+            nodes.promptEditorText.scrollTop = top;
+            nodes.promptEditorText.scrollLeft = left;
+        },
         reset: () => fire("promptEditorReset", "click"),
         apply: () => fire("promptEditorApply", "click"),
         cancelEditor: () => fire("promptEditorCancel", "click"),
@@ -284,6 +303,8 @@ function harness(outcome, details, header = outcome, initialOptions = {}) {
                 editorOpen: nodes.promptEditorDialog.open, switchOpen: nodes.promptSwitchDialog.open,
                 switchMessage: nodes.promptSwitchMessage.textContent, base: nodes.promptEditorBase.textContent,
                 draft: nodes.promptEditorText.value, error: nodes.promptEditorError.textContent,
+                scrollTop: nodes.promptEditorText.scrollTop, scrollLeft: nodes.promptEditorText.scrollLeft,
+                selectionStart: nodes.promptEditorText.selectionStart, selectionEnd: nodes.promptEditorText.selectionEnd,
                 count: nodes.promptEditorCount.textContent, applyDisabled: nodes.promptEditorApply.disabled,
                 invalid: nodes.promptEditorText.attributes["aria-invalid"]
             }})
@@ -595,6 +616,32 @@ function assertReady(result, label) {
         cases++;
     }
 
+    // A standard or custom instruction always opens at the start; scrolling
+    // and editing without closing must not repeatedly reset the viewport.
+    const assertEditorStart = h => {
+        const {scrollTop, scrollLeft, selectionStart, selectionEnd} = h.snapshot().prompt;
+        assert.deepEqual([scrollTop, scrollLeft, selectionStart, selectionEnd], [0, 0, 0, 0]);
+        assert.equal(h.snapshot().focus, "promptEditorText");
+    };
+    for (const id of [IAF, PILOT]) {
+        h = harness("complete", complete);
+        await h.ready;
+        h.changePrompt(id);
+        h.openEditor();
+        assertEditorStart(h);
+        assert.equal(h.snapshot().prompt.draft, standard(id));
+        h.scrollEditor(300, 10);
+        h.edit("Min instruktion.\n".repeat(100));
+        assert.equal(h.snapshot().prompt.scrollTop, 300);
+        assert.equal(h.snapshot().prompt.scrollLeft, 10);
+        h.apply();
+        h.openEditor();
+        assertEditorStart(h);
+        assert.equal(h.snapshot().prompt.draft, "Min instruktion.\n".repeat(100).trim());
+        h.cancelEditor();
+        cases++;
+    }
+
     // Standard selection, draft isolation, all dismissal routes and focus.
     for (const cancel of ["button", "escape", "backdrop"]) {
         h = harness("complete", complete);
@@ -827,6 +874,20 @@ function assertReady(result, label) {
     assert.equal(h.snapshot().storageWrites.length, 0);
     h.openEditor();
     assert.equal(h.snapshot().prompt.editorOpen, false);
+    cases++;
+
+    // Reopening an applied, named instruction also starts at its first line.
+    const longPersonal = record(1, "Lång instruktion", IAF, "Personlig text.\n".repeat(120).trim());
+    h = await openLibrary(raw([longPersonal]));
+    h.selectSaved(longPersonal.id); h.loadSaved();
+    h.scrollEditor(600, 15);
+    h.apply();
+    h.openEditor();
+    assertEditorStart(h);
+    assert.equal(h.snapshot().prompt.draft, longPersonal.text);
+    assert.equal(h.snapshot().library.name, longPersonal.name);
+    assert.equal(h.snapshot().storageWrites.length, 0);
+    h.cancelEditor();
     cases++;
 
     // A personal instruction may originate in the other built-in variant.

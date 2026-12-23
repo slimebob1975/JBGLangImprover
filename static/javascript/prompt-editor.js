@@ -258,6 +258,11 @@ class LocalPromptEditor {
         this.library.open();
         this.refreshDraft();
         this.text.focus({preventScroll: true});
+        // Assigning a textarea value can move the caret and scrollbar to the end.
+        // On each open, show the beginning without selecting or changing the text.
+        this.text.setSelectionRange(0, 0);
+        this.text.scrollTop = 0;
+        this.text.scrollLeft = 0;
         this.syncControls();
     }
 

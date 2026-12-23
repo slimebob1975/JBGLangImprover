@@ -689,6 +689,17 @@ Model calls use the bounded application-owned transient retry policy and shared 
 The page shows the version under the title, e.g. "Version 1.0.0 · a1b2c3d (dev)", and the same information is saved in `<file>_run_summary.json` and in "Om klarspråkningen", so every result can be traced to the code that produced it.
 
 - The version number is in the file `VERSION`; update it by hand for each release.
+- Version 1.2.6 (release candidate, patch 14A–E) separates the common
+  server-owned local review contract from editable editorial prompts;
+  adds IAF-standard (default) and Kommunikatör standard, modal editing,
+  optional named browser-local instructions and versioned import/export.
+  The selected built-in, version, policy version and customization flag
+  are recorded in the run summary and Om klarspråkningen; personal names
+  and raw overrides are not logged or included in that metadata.
+  The slider, global review, renderer, retention and deployment
+  workflows are preserved. Dev and prod remain accepted 1.2.5 until
+  separately verified/promoted. See
+  [implementation notes](IMPLEMENTATION_NOTES.md#patch-14e--release-candidate-126).
 - Version 1.2.5 hardens full DOCX delivery (exact HTTP 200, ZIP integrity,
   outcome and decoded size checks; no byte-range responses), keeps published
   complete/partial results and sanitized details for at most 24 hours from
@@ -1047,12 +1058,132 @@ worked as expected. Separate health/config responses, Word build and
 individual manual feature observations were not supplied. Version 1.2.5
 is accepted in both environments.
 
-See BACKLOG.md for the revised plan for selectable local prompts in
-patch 14A–E. The in-progress feature branch has the shared contract and
-server catalog (14A–B), selectable GUI/modal editor (14C), and named
-saved instructions and import/export (14D). They are **not in the deployed 1.2.5
-release**. Future dev releases and prod promotion are separate
-decisions.
+### Dev release acceptance checklist (1.2.6 / patch 14E)
+
+14A–D.2 have passed the maintainer's full pytest and practical GUI
+checks. The 14E candidate changes VERSION, documentation, tests and a
+voluntary comparison tool; it does not change the application logic,
+prompt text, workflows or storage. **The deployed dev and prod releases
+remain 1.2.5 until separately accepted.**
+
+1. On `feature/prompt-variants`, with the normal venv active,
+   run `python -m pytest -q -rs` and
+   `node tests/test_review_outcome_gui.cjs` (if Node is available).
+   The new frozen matrix tests 8 prompt paths × 16 level settings ×
+   2 Word modes = 256 mocked full-pipeline cases. It includes a real
+   global-review pipeline with a frozen response and verifies the
+   1.2.5 global policy fingerprint. Review all skips (two Linux shell
+   tests are expected skips on Windows), `git diff --check`, the
+   intended changed paths, and VERSION 1.2.6.
+2. Repeat a non-sensitive local GUI/Word smoke test with both defaults
+   and a named personal variant, including modal apply/cancel/reset,
+   selection changing the displayed name only after Klar, settings lock,
+   storage persistence, save/update/import/export (including a conflicting
+   import), actual Word changes and motivations, and Om klarspråkningen.
+   Check both Word output modes, optionally global review, initial and
+   repeated downloads and no new upload on repeat. Include an iframe
+   smoke test if applicable. XML projections are not proof that Word's
+   native UI opens and behaves correctly.
+3. Complete the separate paired live quality comparison described below.
+   Record observations, including any regression, rather than treating
+   mock results or fewer/more suggestions as evidence of quality. Keep
+   IAF-standard as the default. If a dev rollout is needed for additional
+   evaluation, keep the acceptance gate open and record the pending checks.
+4. Commit/push the verified candidate to the feature branch, fast-forward
+   update dev, merge and inspect/push the resulting exact dev commit.
+   Keep the feature branch until dev acceptance; do not touch prod.
+5. For the expected dev SHA check the real Actions build: fresh
+   requirements, full Linux pytest (investigate unexpected skips),
+   tested-commit archive and metadata, artifact digest/ZIP verification,
+   Azure Login v3.1.0 via managed identity, OneDeploy to dev. Check for
+   warnings, in particular Node 20. No workflow changes in this patch.
+6. On the deployed service verify /healthz HTTP 200 and `{"ok": true}`,
+   /config version 1.2.6, expected full Git SHA, branch and environment
+   dev and visible version label. Hard reload cached assets if needed.
+   Verify the actual prompt catalog/labels/default and repeat a practical
+   GUI/Word review, including named prompt, optional global review,
+   metadata and automatic/repeat download. Regression tests cover the
+   failure-only modal without intentionally causing live API errors.
+7. Record exact dev SHA, Actions run URL, test/skip counts, deployment
+   outcome, health/config, GUI/Word and quality observations. Only delete
+   the merged feature branch when acceptance checks have passed. Do not
+   deploy solely to write a checklist result. Prod promotion is separate.
+
+### Paired live comparison of local prompt quality (optional tool, required evidence for quality acceptance)
+
+Use 3–5 varied, approved **non-sensitive** DOCX files (e.g. report,
+decision text, public information, a short technical/legal passage,
+and/or tables/footnotes). Compare frozen IAF prompt from 1.2.5,
+IAF-standard and Kommunikatör standard on identical model, exact edit
+level, temperature and document/output settings. Repeat each variant on
+each original at least twice; language-model outputs remain stochastic
+even at temperature zero. The test tool isolates prompt differences by
+running all three with the current pipeline; it is not an old-versus-new
+deployment benchmark. For actual old deployment behavior, the existing
+1.2.5 prod service can be tested separately using the same settings.
+
+From the repo root and activated venv, substitute your actual documents
+and a supported, identical model id:
+
+```powershell
+$comparisonArgs = @(
+    '--document', 'C:\temp\public-report.docx',
+    '--document', 'C:\temp\public-decision.docx',
+    '--document', 'C:\temp\public-information.docx',
+    '--model', 'YOUR_MODEL_ID',
+    '--level', '70',
+    '--temperature', '0',
+    '--output-dir', 'C:\temp\prompt-comparison-14E'
+)
+python .\scripts\compare_prompt_variants.py @comparisonArgs
+```
+
+This dry run prints the plan without writing an output directory,
+requesting a key or making network calls. To execute the approved
+comparison explicitly, use the same arguments:
+
+```powershell
+python .\scripts\compare_prompt_variants.py @comparisonArgs --run --confirm-non-sensitive
+```
+
+The live command requires authorization to transmit each document to
+the selected model and may incur costs: 18–30 reviews at the default
+two repetitions, with potentially several model calls per review.
+It uses a process-local OPENAI_API_KEY or a hidden terminal prompt,
+never a key in the command line, and performs metadata preflight.
+Mode defaults to tracked (use --mode simple for a separate experiment);
+global review is off to isolate the local prompts, model calls are
+sequential, motivations and Om klarspråkningen are enabled. Output
+must be a new directory outside the repo. Original documents are
+unchanged; temporary copies and intermediate structures are removed.
+The local result DOCX files are plaintext and remain until you delete
+them. No default live execution in pytest, the apply script or CI.
+The tool stops on the first partial/failed review, retains completed
+results and manifest, and makes no further comparisons automatically.
+Do not score partial/failed rows as complete results.
+
+`comparison.json` identifies input hashes (document numbers match input
+order), settings, prompt hashes, app/head metadata, repeat number,
+status, counts, coverage, tokens and wall-clock seconds for each row.
+Per-run `result.docx` and `summary.json` sit under doc/repeat/variant.
+Commit the candidate before benchmarking to associate the version
+with an exact commit; a dirty local tree can otherwise report its
+preceding HEAD. Use the same input hash and settings for paired reviews.
+For a second level/mode, use a different new output directory.
+
+Human review: for each matched document/repeat, compare meaning and
+precision, protected terms/statistics/legal references, useful,
+missed and incorrect changes, comments/motivations and source
+formatting, actual Word acceptance/rejection, and coverage; record
+counts and notable examples of both gains and regressions. Use
+`usage`/coverage and elapsed seconds for relative workload, not
+estimated billing or quality scores. Actual billed cost requires
+provider billing data. Deterministic tests and the script cannot
+establish human editorial quality or actual Word UI behavior.
+Record the live findings and decision in IMPLEMENTATION_NOTES.md
+without storing document contents, API keys or personal prompt names
+in the repo. Manual paired GUI runs using the same settings are also
+valid evidence.
 
 ---
 
