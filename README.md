@@ -242,17 +242,70 @@ be removed by editing this field. The selected edit-level profile and
 model assessment instructions are added as before; common edit-level
 guardrails also apply when no level is supplied. These are instructions
 to the model, not guarantees: deterministic checks and rendering
-safeguards remain authoritative. The run summary records whether the
-editorial prompt was customized. In 14A the existing API still treats
-omitted or blank editable text as empty; default/variant selection is
-introduced in 14B. Global review is unaffected.
+safeguards remain authoritative. Global review is unaffected.
+
+### Local prompt catalog (14B)
+
+`policy/review_prompts.json` is the server-owned catalog (schema 1).
+The default `iaf_standard` (**IAF-standard**, version 1.0) is the
+editable section of the same canonical policy, unchanged from 14A.
+`kommunikator_klarsprak` (**Klarspråk – kommunikatörens förslag**,
+version 1.0) uses `policy/prompt_kommunikator_klarsprak.md`, the pilot
+adapted from the communicator's language prompt to anchored local
+suggestions. The format document already informs the common policy.
+The shared instruction contract has independent policy version 1.0.
+When maintaining the catalog, increment the applicable variant version
+for changed editorial wording and the policy version for changed common
+instructions or contract; do not reuse stable ids for different templates.
+
+GET `/review_prompts` returns `schema_version`, `policy_version`,
+`default_id`, `max_prompt_chars` and a list of `variants` (id, label,
+description, version, editable_prompt). It never returns locked text or
+source filenames. GET `/get_editable_prompt/` retains the old response
+shape, returning the same default editable text. Both are non-cacheable.
+The existing textarea still uses the legacy endpoint until 14C.
+
+POST `/upload/` accepts these multipart form fields in addition to the
+existing settings:
+
+| prompt_id | editable_prompt | Effective local editorial instruction |
+| --- | --- | --- |
+| omitted | omitted, empty or whitespace-only | IAF-standard |
+| omitted | non-empty | IAF-standard-based override (legacy client) |
+| valid built-in id | omitted, empty or whitespace-only | Selected server default |
+| valid built-in id | non-empty | Override based on selected variant |
+| explicit unknown or empty id | any | Safe rejection before model preflight |
+
+The omitted/blank override behavior deliberately changes from 14A:
+empty text now resolves to the built-in rather than dropping editorial
+instructions. All overrides must be at most 12,000 Unicode code points
+before trimming and line-ending normalization, with no disallowed
+control characters or policy section markers. Internal whitespace changes
+count as customization; leading/trailing whitespace and CRLF/LF variants
+do not. The system prompt including common, level and assessment
+instructions may use at most 24,000 characters, reserving approximately
+8,000 document characters within the existing 8,000-token chunk heuristic
+(4 characters/token). This is not a tokenizer guarantee and does not
+change the existing treatment of a single very large document element.
+No truncation; invalid selection, overrides or malformed catalogs fail
+closed with safe errors before preflight or job creation.
+
+The resolved text and server metadata are captured once before preflight.
+Run summary and optional "Om klarspråkningen" record the known label/id,
+variant version, common policy version, app version and customized
+status relative to the selected built-in. Ordinary logs include only
+known id/version and status for the prompt, not custom text or name.
+No browser persistence or GUI selection is introduced until 14C–D.
 
 Both local CLI entry points use the same canonical locked policy. A
 supplied plain Markdown file provides editorial text; a well-formed
 three-section policy file provides only its editable section. An optional
 additional file is inserted before the final locked section. Malformed
 section markers are rejected. `policy/prompt_policy_template.md` is an
-editable-only example.
+editable-only example. These CLI file semantics remain unchanged
+in 14B; the new web selection, metadata and limits apply to HTTP
+requests. The pilot Markdown may also be used as a plain CLI instruction
+file with the existing command-line arguments.
 
 ### Input and output
 
@@ -921,10 +974,10 @@ individual manual feature observations were not supplied. Version 1.2.5
 is accepted in both environments.
 
 See BACKLOG.md for the revised plan for selectable local prompts in
-patch 14A–E. Multiple built-in instructions, named saved instructions
-and the modal editor are planned, **not yet available in 1.2.5**.
-Existing local/global review and prompt editing behavior remains as
-described above. Future dev releases and prod promotion are separate
+patch 14A–E. The in-progress feature branch has the shared contract and
+server catalog (14A–B); selectable GUI, named saved instructions and the
+modal editor follow in 14C–D. They are **not in the deployed 1.2.5
+release**. Future dev releases and prod promotion are separate
 decisions.
 
 ---

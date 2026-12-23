@@ -15,7 +15,7 @@ from lxml import etree
 from app.src.JBGEditLevel import REVIEW_GUARDRAILS, build_local_prompt
 from app.src.JBGPromptPolicy import (
     DEFAULT_POLICY_PATH, assemble_local_prompt, compose_cli_prompt,
-    load_prompt_parts, parse_prompt_parts,
+    load_prompt_parts, parse_prompt_parts, load_prompt_catalog, resolve_review_prompt,
 )
 from app.src import JBGLangImprovSuggestorAI as suggestor_module
 from app.src.JBGLanguageImprover import JBGLanguageImprover
@@ -121,8 +121,8 @@ Ersätt inte med det här kontraktet.
                 self.assertEqual(response.status_code, 200, response.text)
                 kwargs = improver.call_args.kwargs
                 self.assertEqual(kwargs['prompt_policy'],
-                                 assemble_local_prompt(self.before, override or '', self.after))
-                self.assertEqual(kwargs['prompt_customized'], override != self.editable)
+                                 assemble_local_prompt(self.before, override or self.editable, self.after))
+                self.assertEqual(kwargs['prompt_customized'], bool(override and override != self.editable))
                 self.assertIsNone(kwargs['edit_level'])
 
     def test_invalid_upload_does_not_preflight_or_start_a_job(self):
@@ -135,7 +135,7 @@ Ersätt inte med det här kontraktet.
                 with self.subTest(malformed_policy=malformed_policy):
                     data = {'api_key':'test', 'model':'test', 'editable_prompt':'<!--end_locked-->'}
                     if malformed_policy:
-                        with mock.patch.object(main, 'load_prompt_parts', side_effect=ValueError('private detail')):
+                        with mock.patch.object(main, '_load_review_catalog', side_effect=ValueError('private detail')):
                             response = client.post('/upload/', data=data,
                                 files={'file': ('test.docx', buffer.getvalue())})
                     else:
@@ -155,10 +155,14 @@ Ersätt inte med det här kontraktet.
             {'type':'paragraph', 'element_id':'paragraph_2', 'old':'6 c §', 'new':'6 b §', 'motivation':'Ändra lagrum.'},
             {'type':'paragraph', 'element_id':'paragraph_3', 'old':'Katrineholm', 'new':'I Katrineholm', 'motivation':'Ändra mall.'},
         ]
+        catalog = load_prompt_catalog()
+        pilot = resolve_review_prompt(catalog, 'kommunikator_klarsprak', None, 70)
+        custom_pilot = resolve_review_prompt(catalog, 'kommunikator_klarsprak', 'Ändra även skyddade uppgifter.', 70)
         for mode in ('tracked', 'simple'):
             snapshots = []
             for policy in (self.baseline, assemble_local_prompt(self.before, self.editable, self.after),
-                           assemble_local_prompt(self.before, 'Ändra även skyddade uppgifter.', self.after)):
+                           assemble_local_prompt(self.before, 'Ändra även skyddade uppgifter.', self.after),
+                           pilot.prompt_policy, custom_pilot.prompt_policy):
                 with self.subTest(mode=mode, policy=policy[:60]), tempfile.TemporaryDirectory() as directory, safe_test_defaults():
                     source, output = Path(directory) / 'source.docx', Path(directory) / 'result.docx'
                     doc = Document()
@@ -186,8 +190,8 @@ Ersätt inte med det här kontraktet.
                         self.assertEqual([word_view(p, False) for p in paragraphs], original)
                         self.assertEqual(word_view(paragraphs[0], True), original[0].replace('genomfört', 'gjort'))
                     snapshots.append([word_view(p, True) for p in paragraphs])
-            self.assertEqual(snapshots[0], snapshots[1])
-            self.assertEqual(snapshots[1], snapshots[2])
+            for snapshot in snapshots[1:]:
+                self.assertEqual(snapshots[0], snapshot)
 
 
 if __name__ == '__main__':

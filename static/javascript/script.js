@@ -123,12 +123,16 @@ document.addEventListener("DOMContentLoaded", () => {
 
     // Fetch editable prompt
     fetch('/get_editable_prompt/')
-    .then(response => response.json())
+    .then(response => {
+        if (!response.ok) throw new Error("Prompt catalog unavailable");
+        return response.json();
+    })
     .then(data => {
+        if (typeof data.editable_prompt !== "string") throw new Error("Invalid prompt response");
         document.getElementById("editablePrompt").value = data.editable_prompt;
     })
-    .catch(error => {
-        console.error("Failed to fetch editable prompt:", error);
+    .catch(() => {
+        console.error("Failed to fetch editable prompt.");
     });
   });
 
@@ -179,7 +183,7 @@ const uploadRejectionMessages = {
     upload_file_invalid: [400, "Välj en giltig Word-fil (.docx)."],
     upload_settings_invalid: [400, "Kontrollera inställningarna för granskningen."],
     upload_form_invalid: [422, "Kontrollera filen och inställningarna för granskningen."],
-    upload_prompt_invalid: [400, "Instruktionen innehåller otillåtna markörer. Kontrollera instruktionen."],
+    upload_prompt_invalid: [400, "Promptvalet eller instruktionen är ogiltig. Kontrollera valet, längden (högst 12 000 tecken) och eventuella otillåtna markörer."],
     upload_unavailable: [503, "Tjänsten kan inte förbereda språkgranskningen just nu. Försök igen senare."],
 };
 

@@ -44,6 +44,11 @@ class RunSummary:
     compute_readability: bool = True
     global_review: bool = False
     prompt_customized: Optional[bool] = None   # None = okänt (t.ex. CLI-körning)
+    # Trusted server catalog metadata; no raw custom text or user-defined name.
+    prompt_id: Optional[str] = None
+    prompt_version: Optional[str] = None
+    prompt_label: Optional[str] = None
+    prompt_policy_version: Optional[str] = None
     # Programversionen som tog fram resultatet (VERSION och build_info.json)
     app_version: Optional[str] = None
     app_commit: Optional[str] = None

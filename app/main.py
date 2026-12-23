@@ -26,7 +26,8 @@ from app.src.JBGOpenAIPreflight import FAILURES, check_openai_model, validate_mo
 from app.src.JBGReviewFailures import (FAILURES as REVIEW_FAILURES, ReviewFailure, ReviewFailed, as_review_failure)
 from app.src.JBGReviewOutcome import sanitize_review_details
 from app.src.JBGEditLevel import MIN_LEVEL, MAX_LEVEL, edit_level_config, get_edit_profile
-from app.src.JBGPromptPolicy import load_prompt_parts, assemble_local_prompt
+from app.src.JBGPromptPolicy import (load_prompt_parts, load_prompt_catalog, resolve_review_prompt,
+                                     InvalidPromptSelection)
 import uuid
 
 KEEP_FILES_DAYS = 0
@@ -70,10 +71,6 @@ def setup_run_logger(log_path):
     logger.addHandler(console_handler)
 
     return logger
-
-def _normalize_prompt(text: str) -> str:
-    """Jämförelse utan hänsyn till radslut och blanksteg (textarea ändrar ofta dessa)."""
-    return " ".join((text or "").split())
 
 # We are using FastAPI for the backend
 # ---------------------------------------------------------------------------
@@ -197,10 +194,34 @@ def get_current_user(request: Request):
     user = unquote_plus(raw_user).strip()[:MAX_USER_DISPLAY_CHARS]
     return {"user": user or None}
 
+def _load_review_catalog():
+    return load_prompt_catalog(os.path.join(BASE_DIR, "policy"))
+
+
+def _catalog_unavailable():
+    status, message = FAILURES["upload_unavailable"]
+    logging.getLogger("jbg.preflight").warning("Local prompt catalog unavailable")
+    return JSONResponse({"detail": {"code": "upload_unavailable", "message": message}},
+                        status_code=status, headers={"Cache-Control": "no-store"})
+
+
 @app.get("/get_editable_prompt/")
 def get_editable_prompt():
-    editable_part, _, _ = load_prompt_parts(os.path.join(BASE_DIR, "policy", "prompt_policy.md"))
-    return {"editable_prompt": editable_part}
+    # Keep the legacy response shape; use the same validated server default.
+    try:
+        catalog = _load_review_catalog()
+        selected = next(v for v in catalog.variants if v.id == catalog.default_id)
+    except (OSError, ValueError):
+        return _catalog_unavailable()
+    return JSONResponse({"editable_prompt": selected.editable_prompt}, headers={"Cache-Control": "no-store"})
+
+
+@app.get("/review_prompts")
+def get_review_prompts():
+    try:
+        return JSONResponse(_load_review_catalog().public(), headers={"Cache-Control": "no-store"})
+    except (OSError, ValueError):
+        return _catalog_unavailable()
 
 def reject_upload(code):
     # All codes/messages are application-owned. No request values or upstream
@@ -240,10 +261,12 @@ def valid_word_upload(file: UploadFile) -> bool:
 @app.post("/upload/")
 async def upload_file(
     background_tasks: BackgroundTasks,
+    request: Request,
     file: UploadFile = File(...),
     api_key: str = Form(""),
     model: str = Form(""),
     editable_prompt: str = Form(""),
+    prompt_id: str | None = Form(None),
     temperature: float = Form(0.7),
     include_motivations: bool = Form(True),
     docx_mode: str = Form("tracked"),
@@ -263,19 +286,29 @@ async def upload_file(
     if not await run_in_threadpool(valid_word_upload, file):
         return reject_upload("upload_file_invalid")
 
-    # Assemble the server-owned common policy before any job or API
-    # metadata call. The prompt itself is never sent in preflight.
-    # Keep the existing blank/omitted override contract until 14B.
-    editable_part = editable_prompt.strip()
+    # Resolve exactly once, before preflight, and keep the immutable snapshot
+    # for the background job. FastAPI treats an explicit blank Form field as
+    # missing; inspect the cached form to distinguish a blank id and reject
+    # duplicate prompt fields rather than choosing an ambiguous value.
+    form = await request.form()
+    ids = form.getlist("prompt_id")
+    overrides = form.getlist("editable_prompt")
+    if len(ids) > 1 or len(overrides) > 1:
+        return reject_upload("upload_prompt_invalid")
+    if ids:
+        prompt_id = ids[0]
+    if overrides:
+        editable_prompt = overrides[0]
     try:
-        default_editable, locked_before, locked_after = load_prompt_parts(os.path.join(BASE_DIR, "policy", "prompt_policy.md"))
+        catalog = await run_in_threadpool(_load_review_catalog)
     except (OSError, ValueError):
         return reject_upload("upload_unavailable")
     try:
-        full_prompt = assemble_local_prompt(locked_before, editable_part, locked_after)
-    except ValueError:
+        resolved = resolve_review_prompt(catalog, prompt_id, editable_prompt, edit_level)
+    except InvalidPromptSelection:
         return reject_upload("upload_prompt_invalid")
-    prompt_customized = _normalize_prompt(editable_part) != _normalize_prompt(default_editable)
+    full_prompt = resolved.prompt_policy
+    prompt_customized = resolved.customized
     edit_profile = get_edit_profile(edit_level)
 
     failure = await check_openai_model(api_key, model)
@@ -319,7 +352,8 @@ async def upload_file(
                 edit_level, edit_profile.key if edit_profile else None)
     logger.info("Word-level tracked changes enabled by default (safe span fallback)")
 
-    logger.info(f"✏️ Prompt customized: {prompt_customized}")
+    logger.info("Local prompt: id=%s; version=%s; policy=%s; customized=%s",
+                resolved.variant.id, resolved.variant.version, resolved.policy_version, prompt_customized)
 
         # Background processing
     def run_language_improvement():
@@ -342,6 +376,10 @@ async def upload_file(
                 progress_callback=progress_callback,
                 include_about_section=include_about_section,
                 prompt_customized=prompt_customized,
+                prompt_id=resolved.variant.id,
+                prompt_version=resolved.variant.version,
+                prompt_label=resolved.variant.label,
+                prompt_policy_version=resolved.policy_version,
                 compute_readability=compute_lix,
                 global_review=global_review,
                 word_level_changes=True,

@@ -29,9 +29,9 @@ original numbering; the plan below supersedes them.
 
 **14-Plan.1 was a documentation-only planning patch.** It was tested
 (635 passed, 2 expected Windows skips, 385 subtests and 38 GUI cases),
-committed and pushed. VERSION remains 1.2.5 during implementation. Prepare the implementation on `feature/prompt-variants`
-from current dev; keep it separate from production until the next dev
-release is approved. A dev push triggers deployment even for docs-only
+committed and pushed. VERSION remains 1.2.5 during implementation. Work
+on `feature/prompt-variants` from current dev; keep it separate from
+production until the next dev release is approved. A dev push triggers deployment even for docs-only
 changes; merge the plan separately only if the maintainer chooses to.
 
 **Patch 14 — Selectable, editable local review instructions (candidate release 1.2.6).**
@@ -48,7 +48,7 @@ Relevant sister-service sources:
 [static/index.html](https://github.com/slimebob1975/JBGtranscription/blob/dev/static/index.html)
 and [static/javascript/script.js](https://github.com/slimebob1975/JBGtranscription/blob/dev/static/javascript/script.js).
 
-- [x] **14A – Isolate common non-editable policy and preserve the baseline (prepared).**
+- [x] **14A – Isolate common non-editable policy and preserve the baseline (accepted).**
   Inventory the actual prompt assembly in `app/main.py`,
   `policy/prompt_policy.md`, `JBGEditLevel.py` and the model assessment
   suffix. The current policy has locked role/input/output sections, but
@@ -73,10 +73,12 @@ and [static/javascript/script.js](https://github.com/slimebob1975/JBGtranscripti
   category, or rendering change.
   Implementation details and deliberate assembly differences are recorded
   in IMPLEMENTATION_NOTES.md; the old combined prompt is a test fixture.
-  Legacy omitted/blank text still means no editorial instructions; the
-  mandatory contract remains. 14B will address default resolution.
-  Maintainer acceptance (full pytest, GUI/Word smoke test) remains pending.
-- [ ] **14B – Server-owned catalog and two built-in defaults.** Establish
+  In 14A legacy omitted/blank text still meant no editorial instructions;
+  the mandatory contract remained. 14B changes default resolution.
+  Maintainer confirmed full pytest and practical GUI result, and committed
+  14A at `19bcf56b70e2456e30fafb234e14d480a3c409f0`. Exact test counts and
+  individual Word observations were not reported.
+- [x] **14B – Server-owned catalog and two built-in defaults (prepared).** Establish
   a single source of truth for stable ids, Swedish labels/descriptions,
   versions, exactly one default, and editable texts (e.g. a manifest with
   Markdown texts). `iaf_standard` (**IAF-standard**) is the default,
@@ -108,6 +110,19 @@ and [static/javascript/script.js](https://github.com/slimebob1975/JBGtranscripti
   klarspråkningen"; never include raw custom prompt, an untrusted
   custom name, API key or document text in ordinary logs. Capture
   intended effective instruction at submission, not later browser edits.
+  Implementation: `policy/review_prompts.json` schema 1, common policy
+  and both variants version 1.0; GET /review_prompts; POST /upload/
+  optional `prompt_id` and existing `editable_prompt`. Missing id
+  selects IAF-standard; explicit invalid/empty id is rejected. Blank
+  or omitted override selects the built-in even for old HTTP clients
+  (intentional change from 14A). Limit 12,000 characters, with a second
+  composed-system-prompt limit of 24,000 characters to reserve at least
+  8,000 estimated document characters in the existing 8,000-token
+  heuristic. No change to CLI semantics or chunk splitting. Carry the
+  server's limit into 14C–D (not the sister service's 20,000). Catalog
+  reads and selection/override validation fail closed before preflight.
+  GUI still shows IAF-standard textarea; only safe error handling
+  adjusted. Maintainer pytest and practical smoke test remain pending.
 - [ ] **14C – Compact GUI and modal editor.** Replace the always-visible
   textarea with a labeled local-review dropdown and a "Redigera
   promptinstruktioner" link/button. Start each fresh page with IAF-standard
@@ -137,7 +152,8 @@ and [static/javascript/script.js](https://github.com/slimebob1975/JBGtranscripti
   users of the same browser and exported files contain plaintext; don't
   store document or confidential case content. Limit count, name length,
   prompt length and import file size (sister-service precedent: 20
-  instructions, 60-character names, 20,000-character texts). Keep
+  instructions, 60-character names; use 14B's 12,000-character text
+  limit for Klarspråkshjälpen). Keep
   server-owned presets/locked rules outside the exported file, with
   distinct service/format and schema version. Validate the whole import
   before writing, including ids/versions, names, duplicates, size,

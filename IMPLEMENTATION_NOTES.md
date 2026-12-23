@@ -1525,3 +1525,66 @@ allowed/protected proposals in both Word modes. Local maintainer full
 pytest, actual GUI/Word smoke test and later comparative real model
 evaluation remain acceptance gates. The 1.2.5 dev/prod deployments
 remain untouched.
+
+
+## Patch 14B – Server-owned prompt catalog (2026-12-23)
+
+Base: feature/prompt-variants at
+`19bcf56b70e2456e30fafb234e14d480a3c409f0` (14A). The maintainer confirmed
+pytest and practical GUI testing passed, then committed/pushed; exact
+counts and individual Word observations were not provided. VERSION 1.2.5.
+
+Catalog schema 1: policy/review_prompts.json contains stable ids, Swedish
+labels/descriptions, variant versions, one default id and source files.
+The IAF-standard editable text remains byte-for-byte unchanged in
+policy/prompt_policy.md. The new pilot
+policy/prompt_kommunikator_klarsprak.md adapts the communicator's three-page
+"Grundprompt för klarspråk" (187508) to anchored review: target audience,
+natural sentence variation, cohesion, supported explanations, terminology,
+tone, factual precision and quality check. No whole-document rewrite,
+structural editing, unsupported explanations, extra prose or new model
+call. The format document (187510) informed the common policy in 14A;
+there is no new format variant. Both editable variants and the common
+contract start at version 1.0 and are versioned independently.
+
+JBGPromptPolicy validates the entire catalog (including all referenced
+editorial files, unique ids/labels/sources, canonical default, path and
+marker checks, schema/version and text budgets). GET /review_prompts
+exposes only editable texts and known metadata plus the authoritative
+limit; legacy GET /get_editable_prompt/ uses the same resolved default
+and keeps its response shape. Catalog errors return safe 503; neither
+success nor error responses are cached. POST /upload/ accepts optional
+prompt_id and existing editable_prompt, resolving once before model
+metadata preflight/job creation. Explicit invalid/blank ids, duplicate
+form fields, invalid controls, marker injection and over-limit text are
+rejected with the existing safe upload_prompt_invalid code; catalog
+errors use upload_unavailable. No custom text/name in prompt logging
+or run summary. The prior 14A legacy empty/missing override behavior
+intentionally changes to IAF-standard default, while non-empty legacy
+overrides remain IAF-based. Overrides use exact normalized text
+(trim + normalize newline, preserve interior whitespace), compared
+with the selected standard for customized status. No silent truncation.
+The actual model level and assessment suffix are appended as in 14A.
+CLI file-based use remains unchanged; CLI has no web catalog metadata.
+
+The server override limit is 12,000 Unicode code points before trim;
+validate effective system prompt <= 24,000 characters including
+level/assessment. Existing estimated 8,000-token chunker counts four
+characters per token, so reserve 8,000 estimated document characters.
+Current maximum at level 100 and full-length override is 23,647 chars.
+A 20,000-character override would leave too little document space;
+14C–D must reuse the 12,000 limit. This does not guarantee actual token
+counts or change oversized single-element handling.
+
+RunSummary and "Om klarspråkningen" record trusted variant id, label,
+version, policy version and customization plus existing app/build info.
+Existing output/gallring/global review/guards/renderer unchanged
+(except about-section metadata). GUI layout unchanged; old fetch
+handles an invalid catalog response without inserting undefined text,
+and safe rejection wording covers invalid choice or size. Tests verify
+all level boundaries, malformed manifests and requests, no preflight/
+job/log on rejects, unchanged deterministic protected proposals in
+both Word modes, submission snapshot and metadata in actual mock-rendered
+Word and run summary, and safe retry in the existing GUI.
+Live model quality and actual Word/GUI verification remain acceptance
+gates; selectable GUI is 14C. Dev/prod remain accepted 1.2.5.

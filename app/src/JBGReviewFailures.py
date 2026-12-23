@@ -30,7 +30,7 @@ FAILURES = {
     "upload_file_invalid": (400, "Välj en giltig Word-fil (.docx)."),
     "upload_settings_invalid": (400, "Kontrollera inställningarna för granskningen."),
     "upload_form_invalid": (422, "Kontrollera filen och inställningarna för granskningen."),
-    "upload_prompt_invalid": (400, "Instruktionen innehåller otillåtna markörer. Kontrollera instruktionen."),
+    "upload_prompt_invalid": (400, "Promptvalet eller instruktionen är ogiltig. Kontrollera valet, längden (högst 12 000 tecken) och eventuella otillåtna markörer."),
     "upload_unavailable": (503, "Tjänsten kan inte förbereda språkgranskningen just nu. Försök igen senare."),
 }
 

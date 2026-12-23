@@ -338,6 +338,11 @@ def build_about_section_blocks(summary: dict, tracked: bool) -> list[AboutBlock]
     else:
         presentation = "Enkel färgmarkering"
     blocks.append(_item("Visning av förslagen", presentation))
+    if summary.get("prompt_id") and summary.get("prompt_label") and summary.get("prompt_version"):
+        blocks.append(_item("Promptvariant",
+                            f"{summary['prompt_label']} ({summary['prompt_id']}, version {summary['prompt_version']})"))
+    if summary.get("prompt_policy_version"):
+        blocks.append(_item("Gemensam promptpolicy", str(summary["prompt_policy_version"])))
     prompt_customized = summary.get("prompt_customized")
     if prompt_customized is not None:
         blocks.append(_item(

@@ -1,0 +1,21 @@
+{
+  "schema_version": 1,
+  "policy_version": "1.0",
+  "default_id": "iaf_standard",
+  "variants": [
+    {
+      "id": "iaf_standard",
+      "label": "IAF-standard",
+      "description": "Klarspråk enligt den tidigare standardinstruktionen, med inriktning på texter inom statlig förvaltning.",
+      "version": "1.0",
+      "source": "prompt_policy.md"
+    },
+    {
+      "id": "kommunikator_klarsprak",
+      "label": "Klarspråk – kommunikatörens förslag",
+      "description": "Pilot med fokus på mottagarens behov, naturligt språk, tydliga samband och konsekventa begrepp.",
+      "version": "1.0",
+      "source": "prompt_kommunikator_klarsprak.md"
+    }
+  ]
+}

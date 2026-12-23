@@ -18,7 +18,7 @@ try:
     from app.src.JBGReviewFailures import (ReviewFailed, ReviewFailure, as_review_failure,
                                                model_credentials_failure, response_text)
     from app.src.JBGDataRetention import loggable_text
-    from app.src.JBGPromptPolicy import compose_cli_prompt
+    from app.src.JBGPromptPolicy import compose_cli_prompt, LOCAL_REVIEW_TOKEN_BUDGET
     from app.src.JBGEditLevel import build_local_prompt
     from app.src.JBGModelAssessment import ModelAssessment, parse_assessment, assessment_prompt
     from app.src.JBGQualityGuards import QualityGuards
@@ -30,14 +30,14 @@ except ModuleNotFoundError:
     from JBGReviewFailures import (ReviewFailed, ReviewFailure, as_review_failure,
                                                model_credentials_failure, response_text)
     from JBGDataRetention import loggable_text
-    from JBGPromptPolicy import compose_cli_prompt
+    from JBGPromptPolicy import compose_cli_prompt, LOCAL_REVIEW_TOKEN_BUDGET
     from JBGEditLevel import build_local_prompt
     from JBGModelAssessment import ModelAssessment, parse_assessment, assessment_prompt
     from JBGQualityGuards import QualityGuards
     from JBGIndependentCorrections import independent_corrections
     from JBGTextAnchors import locate_span, unique_exact_span, unique_normalized_span
 
-MAX_TOKEN_PER_CALL = 8000
+MAX_TOKEN_PER_CALL = LOCAL_REVIEW_TOKEN_BUDGET
 
 # Elementtyper som aldrig granskas lokalt: platshållare för automatiskt
 # genererat innehåll (innehållsförteckningar m.m.), som Word skriver över.

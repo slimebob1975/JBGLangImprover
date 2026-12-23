@@ -410,5 +410,18 @@ function assertReady(result, label) {
     assert.equal(result.downloads.length, 1);
     assertReady(result, "Ladda ner igen");
     cases++;
+    // 14B: invalid selection/override is a confirmed pre-job rejection.
+    h = harness("complete", complete, "complete", {upload: {status: 400, code: "upload_prompt_invalid"}});
+    await h.submit();
+    result = h.snapshot();
+    assert.equal(result.button.type, "submit");
+    assert.equal(result.button.disabled, false);
+    assert.equal(result.inputsLocked, false);
+    assert.match(result.last.message, /12 000 tecken/);
+    assert.equal(requestCount(result, "/status/"), 0);
+    h.setUpload({});
+    await h.submit();
+    assertReady(h.snapshot(), "Ladda ner igen");
+    cases++;
     console.log(`${cases} GUI outcome/download regression cases passed`);
 })().catch(error => {console.error(error); process.exitCode = 1;});

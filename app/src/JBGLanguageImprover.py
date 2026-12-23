@@ -91,6 +91,10 @@ class JBGLanguageImprover:
         global_review=False,
         word_level_changes=True,
         edit_level=None,
+        prompt_id=None,
+        prompt_version=None,
+        prompt_label=None,
+        prompt_policy_version=None,
         **kwargs,
     ):
         self.input_path = input_path
@@ -145,6 +149,10 @@ class JBGLanguageImprover:
             include_motivations=bool(include_motivations),
             include_about_section=self.include_about_section,
             prompt_customized=prompt_customized,
+            prompt_id=prompt_id,
+            prompt_version=prompt_version,
+            prompt_label=prompt_label,
+            prompt_policy_version=prompt_policy_version,
             compute_readability=self.compute_readability,
             global_review=self.global_review,
             edit_level=self.edit_level,
