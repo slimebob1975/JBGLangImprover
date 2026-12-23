@@ -5,7 +5,7 @@ const fs = require("node:fs");
 const path = require("node:path");
 const vm = require("node:vm");
 const assert = require("node:assert/strict");
-const source = ["prompt-editor.js", "script.js"]
+const source = ["prompt-library.js", "prompt-editor.js", "script.js"]
     .map(name => fs.readFileSync(path.join(__dirname, "../static/javascript", name), "utf8")).join("\n");
 const policyDir = path.join(__dirname, "../policy");
 const manifest = JSON.parse(fs.readFileSync(path.join(policyDir, "review_prompts.json"), "utf8"));
@@ -42,6 +42,7 @@ const docxType = "application/vnd.openxmlformats-officedocument.wordprocessingml
 const jobId = "00000000-0000-4000-8000-000000000001";
 const unavailableCode = "download_result_unavailable";
 let cases = 0;
+let unexpectedStorageWrites = 0;
 
 function harness(outcome, details, header = outcome, initialOptions = {}) {
     const panel = {
@@ -53,7 +54,7 @@ function harness(outcome, details, header = outcome, initialOptions = {}) {
     const intro = {};
     const lines = [];
     const list = {replaceChildren(){lines.length = 0;}, append(item){lines.push(item.textContent);}};
-    const state = {downloads: [], statuses: [], requests: [], createdUrls: 0, revokedUrls: 0, forms: 0, submitted: [], catalogRequests: 0, focus: null};
+    const state = {storageWrites: [], exportBlobs: [], exportNames: [], downloads: [], statuses: [], requests: [], createdUrls: 0, revokedUrls: 0, forms: 0, submitted: [], catalogRequests: 0, focus: null};
     const nodes = {};
     function element(name, properties = {}) {
         const listeners = {};
@@ -87,8 +88,13 @@ function harness(outcome, details, header = outcome, initialOptions = {}) {
     for (const name of ["promptVariantDescription", "promptVariantState", "promptEditorBase",
         "promptEditorText", "promptEditorCount", "promptEditorError", "promptEditorApply",
         "promptEditorReset", "promptEditorCancel", "promptSwitchMessage", "promptSwitchCancel",
-        "promptSwitchConfirm"]) element(name);
-    for (const name of ["promptEditorDialog", "promptSwitchDialog"]) {
+        "promptSwitchConfirm", "promptLibraryPanel", "promptSavedSelect", "promptSavedName",
+        "promptSavedLoad", "promptSavedDelete", "promptSavedSave", "promptSavedUpdate",
+        "promptSavedImport", "promptSavedExport", "promptLibraryCount", "promptLibraryStatus",
+        "promptLibraryConfirmTitle", "promptLibraryConfirmMessage", "promptLibraryConfirmApply",
+        "promptLibraryConfirmCancel", "promptLibraryNameEntry", "promptNewName", "promptLibraryNameError"]) element(name);
+    element("promptSavedFile", {files: [], click() {}});
+    for (const name of ["promptEditorDialog", "promptSwitchDialog", "promptLibraryConfirmDialog"]) {
         element(name, {open: false,
             showModal() {assert.equal(this.open, false); this.open = true;},
             close() {this.open = false; this.listeners.close?.();},
@@ -109,13 +115,30 @@ function harness(outcome, details, header = outcome, initialOptions = {}) {
     let options = initialOptions;
     let uploadOptions = initialOptions.upload ?? {};
     let statusOptions = initialOptions.poll ?? {};
+    const libraryKey = "klarsprakshjalpen.saved-prompts.v1";
+    let storageRaw = initialOptions.storageRaw ?? null;
+    let storageReadError = initialOptions.storageReadError, storageWriteError = initialOptions.storageWriteError;
     const context = {
+        TextEncoder, TextDecoder, Blob, crypto: require("node:crypto").webcrypto,
         setTimeout: resolve => resolve(),
         setInterval: () => 1,
         clearInterval() {},
         performance: {now: () => 0},
         console: {error(){}, warn(){}, log(){}},
-        localStorage: {getItem: () => null, setItem() {assert.fail("Unexpected browser persistence");}},
+        localStorage: {
+            getItem(key) {
+                if (key !== libraryKey) return null;
+                if (storageReadError) throw new Error("storage disabled");
+                return storageRaw;
+            },
+            setItem(key, value) {
+                assert.equal(key, libraryKey);
+                if (!initialOptions.allowStorageWrites) {unexpectedStorageWrites++; assert.fail("Unexpected browser persistence");}
+                if (storageWriteError) throw new Error("quota");
+                state.storageWrites.push(value);
+                storageRaw = value;
+            }
+        },
         sessionStorage: {setItem() {assert.fail("Unexpected browser persistence");}},
         FormData: class {
             constructor() {state.forms++; this.values = {};}
@@ -179,14 +202,18 @@ function harness(outcome, details, header = outcome, initialOptions = {}) {
                 }};
         },
         URL: {
-            createObjectURL: () => {state.createdUrls++; return "blob:test";},
+            createObjectURL: blob => {if (blob instanceof Blob) state.exportBlobs.push(blob); state.createdUrls++; return "blob:test";},
             revokeObjectURL: () => {state.revokedUrls++;}
         },
         document: {
             addEventListener() {},
             getElementById: name => nodes[name] ?? null,
             querySelector: () => nodes.trackedChanges,
-            createElement: tag => tag === "a" ? {click(){state.downloads.push(this.download);}} : {}
+            body: {appendChild() {}},
+            createElement: tag => tag === "a" ? {remove() {}, click(){
+                if (this.download.endsWith(".json")) state.exportNames.push(this.download);
+                else state.downloads.push(this.download);
+            }} : {}
         }
     };
     vm.createContext(context);
@@ -206,6 +233,19 @@ function harness(outcome, details, header = outcome, initialOptions = {}) {
         changePrompt: id => {nodes.promptVariant.value = id; fire("promptVariant", "change");},
         openEditor: () => fire("editPromptButton", "click"),
         edit: text => {nodes.promptEditorText.value = text; fire("promptEditorText", "input");},
+        nameSaved: value => {nodes.promptNewName.value = value; fire("promptNewName", "input");},
+        nameEnter: (isComposing = false) => fire("promptNewName", "keydown", {key: "Enter", isComposing}),
+        selectSaved: value => {nodes.promptSavedSelect.value = value; fire("promptSavedSelect", "change");},
+        saveNew: () => fire("promptSavedSave", "click"),
+        loadSaved: () => fire("promptSavedLoad", "click"),
+        updateSaved: () => fire("promptSavedUpdate", "click"),
+        deleteSaved: () => fire("promptSavedDelete", "click"),
+        confirmLibrary: () => fire("promptLibraryConfirmApply", "click"),
+        cancelLibrary: () => fire("promptLibraryConfirmCancel", "click"),
+        importFile: file => {nodes.promptSavedFile.files = [file]; return fire("promptSavedFile", "change");},
+        exportLibrary: () => fire("promptSavedExport", "click"),
+        setStorageRaw: raw => {storageRaw = raw;},
+        setStorageWriteError: error => {storageWriteError = error;},
         reset: () => fire("promptEditorReset", "click"),
         apply: () => fire("promptEditorApply", "click"),
         cancelEditor: () => fire("promptEditorCancel", "click"),
@@ -221,7 +261,18 @@ function harness(outcome, details, header = outcome, initialOptions = {}) {
         setDownload: next => {options = next;},
         setUpload: next => {uploadOptions = next;},
         setStatus: next => {statusOptions = next;},
-        snapshot: () => ({...state, lines, open: panel.open, opened: panel.opened, kind: panel.dataset.kind,
+        snapshot: () => ({...state, storageRaw,
+            library: {
+                confirm: nodes.promptLibraryConfirmDialog.open,
+                message: nodes.promptLibraryStatus.textContent, name: nodes.promptSavedName.textContent,
+                namePrompt: !nodes.promptLibraryNameEntry.hidden, newName: nodes.promptNewName.value,
+                nameError: nodes.promptLibraryNameError.textContent, confirmation: nodes.promptLibraryConfirmMessage.textContent,
+                count: nodes.promptLibraryCount.textContent, selected: nodes.promptSavedSelect.value,
+                options: nodes.promptSavedSelect.children.map(o => ({id: o.value, name: o.textContent})),
+                saveDisabled: nodes.promptSavedSave.disabled, updateDisabled: nodes.promptSavedUpdate.disabled,
+                loadDisabled: nodes.promptSavedLoad.disabled, importDisabled: nodes.promptSavedImport.disabled,
+                exportDisabled: nodes.promptSavedExport.disabled
+            }, lines, open: panel.open, opened: panel.opened, kind: panel.dataset.kind,
             title: title.textContent, intro: intro.textContent, last: state.statuses.at(-1),
             button: {type: button.type, text: button.textContent, disabled: button.disabled,
                 busy: button.attributes["aria-busy"]},
@@ -710,4 +761,315 @@ function assertReady(result, label) {
     assert.equal(h.snapshot().prompt.status, "Standardtext");
     cases++;
     console.log(`${cases - oldCases} prompt editor regression cases passed`);
+    const libraryStart = cases;
+    const version = id => catalogFixture.variants.find(v => v.id === id).version;
+    const record = (n, name = "Instruktion " + n, base_id = IAF, text = "Egen text") =>
+        ({id: "p_" + n.toString(16).padStart(32, "0"), name, base_id, base_version: version(base_id), text});
+    const envelope = instructions => ({format: "klarsprakshjalpen.saved-prompts", schema_version: 1, instructions});
+    const raw = records => JSON.stringify(envelope(records));
+    const file = value => {
+        const bytes = new TextEncoder().encode(value);
+        return {size: bytes.byteLength, arrayBuffer: async () => bytes.buffer};
+    };
+    const storage = h => JSON.parse(h.snapshot().storageRaw).instructions;
+    const openLibrary = async (storageRaw = null, options = {}) => {
+        const h = harness("complete", complete, "complete", {storageRaw, allowStorageWrites: true, ...options});
+        await h.ready; h.openEditor(); return h;
+    };
+
+    // Save explicitly, but don't apply to the page; Cancel does not undo a
+    // deliberate library write. The next fresh page is still IAF-standard.
+    h = await openLibrary();
+    assert.equal(h.snapshot().library.saveDisabled, true);
+    assert.equal(h.snapshot().library.updateDisabled, true);
+    assert.equal(h.snapshot().library.name, "Ej sparad");
+    h.saveNew(); h.updateSaved();
+    assert.equal(h.snapshot().library.confirm, false);
+    h.edit("Min instruktion");
+    assert.equal(h.snapshot().library.saveDisabled, false);
+    assert.equal(h.snapshot().library.updateDisabled, true);
+    h.saveNew();
+    assert.equal(h.snapshot().library.confirm, true);
+    assert.equal(h.snapshot().library.namePrompt, true);
+    assert.equal(h.snapshot().focus, "promptNewName");
+    assert.equal(h.snapshot().storageWrites.length, 0);
+    h.nameSaved("Min profil");
+    h.nameEnter(true);
+    assert.equal(h.snapshot().storageWrites.length, 0);
+    h.nameEnter();
+    assert.equal(h.snapshot().library.confirm, false);
+    assert.equal(h.snapshot().library.name, "Min profil");
+    assert.equal(h.snapshot().library.saveDisabled, true);
+    assert.equal(h.snapshot().library.updateDisabled, true);
+    assert.equal(h.snapshot().storageWrites.length, 1);
+    assert.equal(storage(h)[0].text, "Min instruktion");
+    assert.equal(h.snapshot().prompt.kind, "standard");
+    const savedRaw = h.snapshot().storageRaw, savedId = storage(h)[0].id;
+    h.cancelEditor();
+    assert.equal(h.snapshot().prompt.kind, "standard");
+    h = await openLibrary(savedRaw);
+    assert.equal(h.snapshot().prompt.id, IAF);
+    assert.equal(h.snapshot().prompt.draft, standard(IAF));
+    h.selectSaved(savedId); h.loadSaved();
+    assert.equal(h.snapshot().prompt.draft, "Min instruktion");
+    assert.equal(h.snapshot().library.name, "Min profil");
+    assert.equal(h.snapshot().library.saveDisabled, true);
+    assert.equal(h.snapshot().library.updateDisabled, true);
+    h.apply();
+    await h.submit();
+    assert.equal(h.snapshot().submitted[0].editable_prompt, "Min instruktion");
+    assert.equal(h.snapshot().submitted[0].prompt_id, IAF);
+    assert.equal(h.snapshot().submitted[0].expected_prompt_version, version(IAF));
+    assert.equal(Object.values(h.snapshot().submitted[0]).includes(savedId), false);
+    assert.equal(Object.values(h.snapshot().submitted[0]).includes("Min profil"), false);
+    assert.equal(h.snapshot().storageWrites.length, 0);
+    h.openEditor();
+    assert.equal(h.snapshot().prompt.editorOpen, false);
+    cases++;
+
+    // A personal instruction may originate in the other built-in variant.
+    const pilot = {...record(1, "Pilot", PILOT, "Egen pilottext"), base_version: "99.1"};
+    h = await openLibrary(raw([pilot]));
+    h.selectSaved(pilot.id); h.loadSaved();
+    assert.match(h.snapshot().prompt.base, /Sparad med version 99.1/);
+    assert.equal(h.snapshot().prompt.id, IAF);
+    h.apply(); await h.submit();
+    assert.equal(h.snapshot().submitted[0].prompt_id, PILOT);
+    assert.equal(h.snapshot().submitted[0].expected_prompt_version, version(PILOT));
+    assert.equal(h.snapshot().submitted[0].editable_prompt, pilot.text);
+    assert.equal(h.snapshot().storageWrites.length, 0);
+    cases++;
+
+    // Names, duplicate detection (NFC and case), update/delete confirmation.
+    h = await openLibrary(raw([record(1, "Åtgärd")]));
+    h.edit("Anpassad text");
+    h.saveNew();
+    for (const name of ["", "a".repeat(61), "😀".repeat(61), "IAF-standard", "a\u0000b", "A\u030Atgärd"]) {
+        h.nameSaved(name); h.confirmLibrary();
+        assert.equal(h.snapshot().storageWrites.length, 0, name);
+        assert.ok(h.snapshot().library.nameError);
+        assert.equal(h.snapshot().library.confirm, true);
+        cases++;
+    }
+    h.cancelLibrary();
+    h.selectSaved(record(1).id); h.loadSaved(); h.confirmLibrary();
+    assert.equal(h.snapshot().library.name, "Åtgärd");
+    assert.equal(h.snapshot().library.updateDisabled, true);
+    h.edit("Ändrad text");
+    assert.equal(h.snapshot().library.updateDisabled, false);
+    assert.equal(h.snapshot().library.saveDisabled, false);
+    h.updateSaved();
+    assert.equal(h.snapshot().library.confirm, true);
+    h.cancelLibrary(); assert.equal(h.snapshot().storageWrites.length, 0);
+    h.updateSaved(); h.confirmLibrary();
+    assert.equal(storage(h)[0].name, "Åtgärd");
+    assert.equal(storage(h)[0].text, "Ändrad text");
+    assert.equal(storage(h)[0].id, record(1).id);
+    h.deleteSaved(); h.escape("promptLibraryConfirmDialog");
+    assert.equal(storage(h).length, 1);
+    h.deleteSaved(); h.confirmLibrary();
+    assert.equal(storage(h).length, 0);
+    assert.equal(h.snapshot().prompt.draft, "Ändrad text");
+    h.reset();
+    assert.equal(h.snapshot().prompt.draft, standard(IAF));
+    assert.equal(h.snapshot().storageWrites.length, 2);
+    cases++;
+
+    h = await openLibrary(raw([record(1)]));
+    h.edit("Osparat"); h.selectSaved(record(1).id); h.loadSaved();
+    assert.equal(h.snapshot().library.confirm, true);
+    h.cancelLibrary(); assert.equal(h.snapshot().prompt.draft, "Osparat");
+    h.loadSaved(); h.confirmLibrary();
+    assert.equal(h.snapshot().prompt.draft, "Egen text");
+    assert.equal(h.snapshot().storageWrites.length, 0);
+    cases++;
+
+    // Import confirmation and exact portable export; never apply imported data.
+    h = await openLibrary(raw([record(1)]));
+    h.edit("Osparad text");
+    await h.importFile(file(raw([record(2, "<img onerror=alert(1)>", PILOT)])));
+    assert.equal(h.snapshot().library.confirm, true);
+    h.cancelLibrary();
+    assert.equal(h.snapshot().storageWrites.length, 0);
+    await h.importFile(file(raw([record(2, "<img onerror=alert(1)>", PILOT)])));
+    h.confirmLibrary();
+    assert.equal(storage(h).length, 2);
+    assert.equal(h.snapshot().prompt.draft, "Osparad text");
+    assert.equal(h.snapshot().prompt.id, IAF);
+    h.exportLibrary();
+    assert.deepEqual(JSON.parse(await h.snapshot().exportBlobs[0].text()), envelope(storage(h)));
+    assert.deepEqual(h.snapshot().exportNames, ["Klarsprakshjalpen-promptinstruktioner.json"]);
+    assert.equal(h.snapshot().revokedUrls, 1);
+    cases++;
+
+    const invalidImports = [
+        "{", JSON.stringify({...envelope([record(2)]), format: "other-service"}),
+        JSON.stringify({...envelope([record(2)]), schema_version: 2}),
+        raw([record(2), record(2, "Different name")]),
+        raw([record(2), record(3, "INSTRUKTION 2")]),
+        raw([record(2), record(1, "Different name")]),
+        raw([record(2), record(3, "INSTRUKTION 1")]),
+        raw([{...record(2), base_id: "missing"}]),
+        raw([{...record(2), base_version: "bad"}]),
+        raw([{...record(2), api_key: "secret"}]),
+        raw([record(2, "Name", IAF, "<!-- START_LOCKED -->")]),
+        raw([record(2, "Name", IAF, "x".repeat(12001))]),
+        raw([record(2, "x".repeat(61))]), raw([]),
+        raw(Array.from({length: 20}, (_, i) => record(i + 2))),
+        "x".repeat(1024 * 1024 + 1)
+    ];
+    for (const input of invalidImports) {
+        h = await openLibrary(raw([record(1)]));
+        await h.importFile(file(input));
+        assert.equal(h.snapshot().library.confirm, false);
+        assert.equal(h.snapshot().storageWrites.length, 0);
+        assert.equal(storage(h).length, 1);
+        assert.ok(h.snapshot().library.message);
+        cases++;
+    }
+    h = await openLibrary(null);
+    await h.importFile({size: 1, arrayBuffer: async () => Uint8Array.of(0xff).buffer});
+    assert.equal(h.snapshot().library.confirm, false);
+    assert.equal(h.snapshot().storageWrites.length, 0);
+    cases++;
+    h = await openLibrary(raw(Array.from({length:20}, (_,i)=>record(i+1))));
+    assert.equal(h.snapshot().library.saveDisabled, true);
+    assert.equal(h.snapshot().library.importDisabled, true);
+    cases++;
+
+    // A delayed file read cannot mutate a closed or subsequently opened draft.
+    h = await openLibrary();
+    let releaseRead;
+    const bytes = new TextEncoder().encode(raw([record(2)]));
+    const reading = h.importFile({size:bytes.length, arrayBuffer: () => new Promise(resolve => {releaseRead = resolve;})});
+    h.cancelEditor(); h.openEditor();
+    releaseRead(bytes.buffer); await reading;
+    assert.equal(h.snapshot().library.confirm, false);
+    assert.equal(h.snapshot().storageWrites.length, 0);
+    cases++;
+
+    // A second file supersedes the first, and a cross-tab change between
+    // confirmation and commit never overwrites the newer storage.
+    h = await openLibrary();
+    const earlier = h.importFile({size:bytes.length, arrayBuffer: () => new Promise(resolve => {releaseRead = resolve;})});
+    await h.importFile(file(raw([record(3)])));
+    releaseRead(bytes.buffer); await earlier;
+    assert.equal(h.snapshot().library.confirm, true);
+    h.confirmLibrary();
+    assert.equal(storage(h)[0].id, record(3).id);
+    cases++;
+    h = await openLibrary(raw([record(1)]));
+    await h.importFile(file(raw([record(2)])));
+    assert.equal(h.snapshot().library.confirm, true);
+    h.setStorageRaw(raw([record(3)]));
+    h.confirmLibrary();
+    assert.equal(storage(h)[0].id, record(3).id);
+    assert.equal(h.snapshot().storageWrites.length, 0);
+    cases++;
+
+    h = await openLibrary();
+    h.edit("😀".repeat(12000)); h.saveNew(); h.nameSaved("😀".repeat(60)); h.confirmLibrary();
+    assert.equal(storage(h)[0].name, "😀".repeat(60));
+    assert.equal(storage(h)[0].text, "😀".repeat(12000));
+    cases++;
+
+    // Storage failures fail closed without disabling ordinary one-off edits.
+    for (const [bad, opt] of [["{", {}], [null, {storageReadError:true}]]) {
+        h = await openLibrary(bad, opt);
+        assert.equal(h.snapshot().library.saveDisabled, true);
+        assert.equal(h.snapshot().library.importDisabled, true);
+        h.edit("Tillfälligt"); h.apply(); await h.submit();
+        assert.equal(h.snapshot().submitted[0].editable_prompt, "Tillfälligt");
+        assert.equal(h.snapshot().storageRaw, bad);
+        assert.equal(h.snapshot().storageWrites.length, 0);
+        cases++;
+    }
+    h = await openLibrary(raw([record(1)]), {storageWriteError:true});
+    h.edit("Ny text"); h.saveNew(); h.nameSaved("New"); h.confirmLibrary();
+    assert.equal(h.snapshot().library.confirm, true);
+    assert.ok(h.snapshot().library.nameError);
+    assert.equal(storage(h).length, 1);
+    assert.equal(h.snapshot().library.count, "(1/20)");
+    assert.equal(h.snapshot().storageWrites.length, 0);
+    h.setStorageWriteError(false);
+    h.setStorageRaw(raw([record(2)]));
+    h.confirmLibrary();
+    assert.equal(storage(h)[0].id, record(2).id);
+    assert.equal(h.snapshot().storageWrites.length, 0);
+    assert.match(h.snapshot().library.nameError, /annan flik/);
+    cases++;
+    // A name popup can be cancelled by button, Escape, backdrop or
+    // closing the editor; none of those paths persist or apply the draft.
+    for (const close of [h => h.cancelLibrary(), h => h.escape("promptLibraryConfirmDialog"),
+        h => h.backdrop("promptLibraryConfirmDialog"), h => h.cancelEditor()]) {
+        h = await openLibrary();
+        h.edit("Ny instruktion"); h.saveNew(); h.nameSaved("Eget namn");
+        h.apply(); h.reset(); // the underlying modal is not actionable
+        assert.equal(h.snapshot().prompt.draft, "Ny instruktion");
+        close(h);
+        assert.equal(h.snapshot().library.confirm, false);
+        assert.equal(h.snapshot().storageWrites.length, 0);
+        assert.equal(h.snapshot().prompt.kind, "standard");
+        if (h.snapshot().prompt.editorOpen) {
+            assert.equal(h.snapshot().prompt.draft, "Ny instruktion");
+            h.saveNew();
+            assert.equal(h.snapshot().library.newName, "");
+        }
+        cases++;
+    }
+
+    // Reverting changes disables both actions; an unlinked one-off edit
+    // already applied with Klar is still saveable after reopening.
+    h = await openLibrary();
+    h.edit("  " + standard(IAF) + "  ");
+    assert.equal(h.snapshot().library.saveDisabled, true);
+    h.edit("Ny text"); assert.equal(h.snapshot().library.saveDisabled, false);
+    h.edit(standard(IAF)); assert.equal(h.snapshot().library.saveDisabled, true);
+    h.edit("Ny text"); h.apply(); h.openEditor();
+    assert.equal(h.snapshot().library.saveDisabled, false);
+    assert.equal(h.snapshot().library.updateDisabled, true);
+    h.saveNew(); h.nameSaved("Sparad efter Klar"); h.confirmLibrary();
+    h.edit("Ändring efter sparning");
+    assert.equal(h.snapshot().library.updateDisabled, false);
+    h.edit("Ny text");
+    assert.equal(h.snapshot().library.updateDisabled, true);
+    assert.equal(h.snapshot().library.saveDisabled, true);
+    h.reset();
+    assert.equal(h.snapshot().library.name, "Ej sparad");
+    assert.equal(h.snapshot().library.saveDisabled, true);
+    assert.equal(h.snapshot().library.updateDisabled, true);
+    cases++;
+
+    // A highlighted but not loaded record cannot redirect Update. Save as
+    // a new name maintains the existing record and links the new draft.
+    h = await openLibrary(raw([record(1), record(2)]));
+    h.selectSaved(record(1).id); h.loadSaved();
+    h.selectSaved(record(2).id);
+    assert.equal(h.snapshot().library.name, record(1).name);
+    h.edit("Ändrad text"); h.updateSaved();
+    assert.match(h.snapshot().library.confirmation, /Instruktion 1/);
+    h.confirmLibrary();
+    assert.equal(storage(h)[0].text, "Ändrad text");
+    assert.equal(storage(h)[1].text, "Egen text");
+    h.edit("Ny kopia"); h.saveNew();
+    h.nameSaved("Ny kopia"); h.confirmLibrary();
+    assert.equal(storage(h).length, 3);
+    assert.equal(storage(h)[0].text, "Ändrad text");
+    assert.equal(h.snapshot().library.name, "Ny kopia");
+    assert.equal(h.snapshot().library.saveDisabled, true);
+    assert.equal(h.snapshot().library.updateDisabled, true);
+    cases++;
+
+    // A slow import is cancelled by opening the name dialog, even if the
+    // dialog has been dismissed before the file read resolves.
+    h = await openLibrary();
+    const pendingRead = h.importFile({size:bytes.length, arrayBuffer: () => new Promise(resolve => {releaseRead = resolve;})});
+    h.edit("Ny text"); h.saveNew(); h.cancelLibrary();
+    releaseRead(bytes.buffer); await pendingRead;
+    assert.equal(h.snapshot().library.confirm, false);
+    assert.equal(h.snapshot().storageWrites.length, 0);
+    cases++;
+
+    assert.equal(unexpectedStorageWrites, 0);
+    console.log(`${cases - libraryStart} personal prompt library regression cases passed`);
 })().catch(error => {console.error(error); process.exitCode = 1;});

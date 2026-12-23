@@ -1641,3 +1641,93 @@ the local headless Chromium executable was unavailable; no visual
 browser, live model or actual Word check was completed here.
 Dev/prod remain accepted 1.2.5. Named saved instructions/import/export
 are deferred to 14D.
+
+
+## Patch 14D – Personal prompt library (2026-12-23)
+
+Base: feature/prompt-variants at
+`55ed71a85346199b69d1317ea8568b7839387f80` (14C). The maintainer
+confirmed full pytest and successful practical GUI testing, committed
+and pushed 14C, and requested a slightly wider popup. VERSION 1.2.5.
+
+The modal now has a collapsed personal-library section, not another
+main-form selector. Maximum editor width rises from 660 to 720px
+with viewport margins and mobile layout. Explicit save-as, load,
+confirm-update/rename, confirm-delete, export-all and confirm-import
+are implemented in prompt-library.js. Switching a dirty draft to a
+saved instruction requires confirmation. Draft reset uses the current
+standard of its originating built-in, detaching the saved entry but
+never overwriting it. Cancel/Escape/backdrop do not apply the draft;
+explicit saving/import/deletion are already committed to the local
+library. No auto-save, automatic selection or automatic application
+on page load. Current page review locking remains unchanged.
+
+Storage key klarsprakshjalpen.saved-prompts.v1, format
+klarsprakshjalpen.saved-prompts, schema_version 1. Strict envelope
+and record fields: opaque random id, unique name (NFC, case-insensitive),
+base_id, base_version and normalized text. Known catalog ids and valid
+version syntax required; differing base versions remain provenance and
+are disclosed when loaded. The current server catalog versions are
+still used for submission. Saved names/ids and library envelope never
+enter the review request. 20 records, 60 code points per name, server
+12,000-code-point text limit, 1 MiB UTF-8 file/serialized size limit.
+No hidden locked policy, keys, documents, job state or result data
+are added. Explicit editorial text can itself contain private content:
+GUI warns not to store it, browser storage and exported files are
+plaintext. No account synchronization or server storage.
+
+Import validates the entire file and combined library, rejects malformed
+UTF-8, JSON/schema errors, unknown base ids, duplicates/conflicts and
+oversized libraries; explicit confirmation adds all or none. Async
+file read is scoped to the current editor session and read token.
+Untrusted names use textContent, not HTML. Malformed/unavailable
+storage disables library actions but leaves ad hoc edits functional;
+failed writes do not replace the in-memory snapshot. Before write/load/
+export, a fresh storage read rejects a changed snapshot; localStorage
+is not a transactional multi-tab database, so simultaneous writes
+cannot be made fully atomic across tabs. No storage clearing or
+automatic repair. Server policy, API, Word output, global review,
+retention, workflow and VERSION unchanged.
+
+Node fake-DOM regressions exercise existing outcomes/downloads/editor
+and new explicit saves, cross-variant/old version loading, updates,
+deletion, discard confirmation, import/export, validation, capacity,
+cancelled async reads and storage failures. Python static checks
+verify wiring and separation from the upload form. Actual browser
+storage, iframe layout, JSON download/import and Word/GUI testing
+remain maintainer acceptance gates; no real API call or deployment.
+
+
+## Patch 14D.1 – Simplified personal prompt actions (2026-12-23)
+
+The maintainer confirmed full pytest and successful practical GUI
+testing of 14D, and requested a more compact personal-instructions
+section. It now contains only list/load/delete/import/export controls;
+the name of the linked instruction (or Ej sparad) and action feedback
+are displayed below the prompt. Spara and Uppdatera sit between reset
+and cancel. Spara opens a separate modal for the new name, accepts
+Enter (except during composition), keeps validation/write errors in
+that dialog and supports cancel/Escape/backdrop without persistence.
+The existing nested confirmation dialog is reused with a name-entry
+mode. Privacy information is shown before a save/import.
+
+Both write actions require valid modified text as compared with the
+linked saved text or the built-in standard. Update additionally requires
+a linked stored record, whether just saved or previously loaded, and
+preserves the record's name. Merely highlighting another record does
+not redirect Update; the name displayed below the draft identifies
+the target. A previously applied but unsaved customization can be
+saved when the editor is reopened. Reset detaches the link; reverting
+to the comparison text disables the write actions. Save-as creates
+a new record rather than replacing an old one. Only Klar applies
+the draft to the review; storage key, schema, bounds, import/export,
+server prompt policy, Word rendering and VERSION are unchanged.
+Any in-flight import is invalidated on opening a new nested dialog.
+
+Regression coverage includes button state and reversion, new-name
+popup validation, cancellation, Enter/composition, persistence,
+updates targeting the linked rather than highlighted record, save-as,
+and asynchronous import interaction. Practical browser layout and
+keyboard tests must be repeated by the maintainer. Apply to the exact
+14D file state before committing the combined change (or to the exact
+committed equivalent).

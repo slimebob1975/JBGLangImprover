@@ -78,7 +78,8 @@ class GuiDefaultsTests(unittest.TestCase):
         self.assertLess(html.index("/static/javascript/prompt-editor.js"), html.index("/static/javascript/script.js"))
         for dialog_id, title_id, description_id in (
                 ("promptEditorDialog", "promptEditorTitle", "promptEditorBase"),
-                ("promptSwitchDialog", "promptSwitchTitle", "promptSwitchMessage")):
+                ("promptSwitchDialog", "promptSwitchTitle", "promptSwitchMessage"),
+                ("promptLibraryConfirmDialog", "promptLibraryConfirmTitle", "promptLibraryConfirmMessage")):
             import re
             start = re.search(fr'<dialog id="{dialog_id}"[^>]*>', after_form)
             self.assertIsNotNone(start)
@@ -95,6 +96,51 @@ class GuiDefaultsTests(unittest.TestCase):
         self.assertNotIn("innerHTML", editor)
         for storage in ("localStorage", "sessionStorage", "indexedDB"):
             self.assertNotIn(storage, editor)
+
+    def test_personal_prompt_library_is_explicit_local_and_outside_upload_form(self):
+        html = (ROOT / "templates" / "index.html").read_text(encoding="utf-8")
+        library = (ROOT / "static" / "javascript" / "prompt-library.js").read_text(encoding="utf-8")
+        script = (ROOT / "static" / "javascript" / "script.js").read_text(encoding="utf-8")
+        css = (ROOT / "static" / "styles" / "styles.css").read_text(encoding="utf-8")
+        form, after_form = html.split("</form>", 1)
+        self.assertLess(html.index("/static/javascript/prompt-library.js"),
+                        html.index("/static/javascript/prompt-editor.js"))
+        for control in ("promptSavedSelect", "promptSavedName", "promptSavedLoad",
+                        "promptSavedDelete", "promptSavedSave", "promptSavedUpdate",
+                        "promptSavedImport", "promptSavedExport", "promptSavedFile"):
+            with self.subTest(control=control):
+                self.assertNotIn(f'id="{control}"', form)
+                self.assertIn(f'id="{control}"', after_form)
+                self.assertNotIn(control, script)
+        self.assertIn('id="promptLibraryPanel"', after_form)
+        self.assertIn('id="promptLibraryStatus" role="status"', after_form)
+        self.assertIn("klarsprakshjalpen.saved-prompts.v1", library)
+        self.assertEqual(library.count("localStorage.setItem("), 1)
+        for forbidden in ("innerHTML", "sessionStorage", "indexedDB", "fetch(", "FormData", "localStorage.clear("):
+            with self.subTest(forbidden=forbidden):
+                self.assertNotIn(forbidden, library)
+        self.assertIn("width: min(720px, calc(100% - 48px))", css)
+
+    def test_personal_prompt_library_layout_and_name_popup(self):
+        html = (ROOT / "templates" / "index.html").read_text(encoding="utf-8")
+        editor = html.split('<dialog id="promptEditorDialog"', 1)[1].split("</dialog>", 1)[0]
+        library = editor.split('<details id="promptLibraryPanel"', 1)[1].split("</details>", 1)[0]
+        for control in ("promptSavedSelect", "promptSavedLoad", "promptSavedDelete",
+                        "promptSavedImport", "promptSavedExport"):
+            self.assertIn(f'id="{control}"', library)
+        for control in ("promptSavedName", "promptSavedSave", "promptSavedUpdate", "promptNewName"):
+            self.assertNotIn(f'id="{control}"', library)
+        controls = ("promptEditorText", "promptSavedName", "promptEditorReset",
+                    "promptSavedSave", "promptSavedUpdate", "promptEditorCancel", "promptEditorApply")
+        positions = [editor.index(f'id="{control}"') for control in controls]
+        self.assertEqual(positions, sorted(positions))
+        self.assertIn('<span id="promptSavedName">Ej sparad</span>', editor)
+        self.assertNotIn('id="promptNewName"', editor)
+        confirmation = html.split('<dialog id="promptLibraryConfirmDialog"', 1)[1].split("</dialog>", 1)[0]
+        self.assertIn('id="promptLibraryNameEntry" hidden', confirmation)
+        self.assertIn('for="promptNewName"', confirmation)
+        self.assertIn('id="promptNewName" type="text"', confirmation)
+        self.assertIn('id="promptLibraryNameError" role="status"', confirmation)
 
     def test_edit_level_compact_tooltip(self):
         html = (ROOT / "templates" / "index.html").read_text(encoding="utf-8")

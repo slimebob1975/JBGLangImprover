@@ -125,7 +125,7 @@ and [static/javascript/script.js](https://github.com/slimebob1975/JBGtranscripti
   adjusted in 14B. Maintainer confirmed full pytest and GUI, committed
   and pushed 14B at `26199e23ee88bd0c62001a0e01ddd729d900b636`.
   Exact test counts and individual Word details were not reported.
-- [x] **14C – Compact GUI and modal editor (prepared).** Replace the always-visible
+- [x] **14C – Compact GUI and modal editor (accepted).** Replace the always-visible
   textarea with a labeled local-review dropdown and a "Redigera
   promptinstruktioner" link/button. Start each fresh page with IAF-standard
   selected (named saved instructions follow in 14D). Display the
@@ -153,9 +153,11 @@ and [static/javascript/script.js](https://github.com/slimebob1975/JBGtranscripti
   pre-job rejection. Old clients remain compatible. The requested
   new pilot display name is Kommunikatör standard; its id and editorial
   version are unchanged. No prompt persistence until 14D. Remove the
-  obsolete submit_old listener. Full pytest and real GUI/iframe/Word
-  smoke test by the maintainer remain acceptance gates.
-- [ ] **14D – Named saved instructions and versioned import/export.** Permit
+  obsolete submit_old listener. Maintainer confirmed full pytest and
+  practical GUI testing and committed/pushed 14C at
+  `55ed71a85346199b69d1317ea8568b7839387f80`. Individual Word/iframe
+  observations and test counts were not reported; release checks remain.
+- [x] **14D – Named saved instructions and versioned import/export (prepared).** Permit
   explicit save-as, select, update with confirmation, delete and reset in
   the editor. Each personal saved instruction stores its validated text,
   display name and originating built-in id/version where relevant.
@@ -174,6 +176,29 @@ and [static/javascript/script.js](https://github.com/slimebob1975/JBGtranscripti
   never silently replace or apply imported text. Only an explicit "Klar"
   applies a chosen draft. Handle disabled/corrupt/quota-limited storage,
   asynchronous import cancellation and safely render names/text as data.
+  Implementation: collapsible personal library in the modal, 720px
+  maximum modal width with viewport margins. Separate localStorage key
+  `klarsprakshjalpen.saved-prompts.v1`, strict service-specific JSON
+  envelope version 1, 20 records, 60 code-point names, catalog text
+  limit (12,000), 1 MiB UTF-8 limit including serialized library.
+  Names are NFC/case-insensitively unique and may not duplicate built-in
+  labels. Only known base ids are accepted; a valid differing version is
+  retained and disclosed on load, and the current catalog versions
+  govern submission. Imports are additive, all-or-nothing on validation
+  or conflicts, and require confirmation. Explicit writes survive
+  cancelling the editor; neither import nor saving applies a draft.
+  Storage changes observed since opening are rejected without overwrite;
+  unavailable/corrupt storage does not prevent one-off editing.
+  Maintainer confirmed full pytest and successful practical GUI testing
+  of 14D. Follow-up 14D.1 (prepared): simplify the expandable library
+  to load/delete/import/export, show the linked name below the draft,
+  place Spara/Uppdatera between reset and cancel, and prompt for the
+  name in a separate modal when saving a new record. Save requires
+  valid modified text; update additionally requires a linked saved
+  record and preserves its name. Reverting disables both actions.
+  Repeat full pytest and practical GUI checks for 14D.1; release-level
+  Word/iframe checks remain. Version 1.2.5 unchanged; keep
+  feature/prompt-variants until 14E.
 - [ ] **14E – Verification, documentation and release.** Full local pytest,
   dependency-free GUI regressions (selection, editor apply/cancel/reset,
   save/delete, conflicting imports, failure recovery, locks and storage)

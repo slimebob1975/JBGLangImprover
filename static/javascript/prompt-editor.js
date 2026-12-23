@@ -1,6 +1,6 @@
 /* Local editorial instructions only. The server owns the catalog and all
  * locked rules. Applied state and the temporary modal draft live solely
- * in this page; no storage or document/API-key access here. */
+ * in this page; explicit named storage is delegated to the library controller. */
 
 const PROMPT_ID_PATTERN = /^[a-z][a-z0-9_]{0,63}$/;
 const PROMPT_VERSION_PATTERN = /^[1-9][0-9]{0,3}\.[0-9]{1,3}$/;
@@ -100,6 +100,9 @@ class LocalPromptEditor {
         this.catalog = null;
         this.applied = null;
         this.draftVariant = null;
+        this.draftOriginVersion = null;
+        this.draftSavedId = null;
+        this.draftBaseline = null;
         this.pendingVariant = null;
         this.locked = false;
         this.select = document.getElementById("promptVariant");
@@ -140,12 +143,14 @@ class LocalPromptEditor {
                 this.syncControls();
             }
         });
+        this.library = new PromptLibraryController(this);
         this.syncControls();
     }
 
     async load() {
         try {
-            if (typeof this.editor.showModal !== "function" || typeof this.switchDialog.showModal !== "function") {
+            if (typeof this.editor.showModal !== "function" || typeof this.switchDialog.showModal !== "function"
+                    || typeof this.library.confirmDialog.showModal !== "function") {
                 throw new Error("Modal dialogs unavailable");
             }
             const response = await fetch("/review_prompts", {cache: "no-store"});
@@ -239,12 +244,47 @@ class LocalPromptEditor {
     openEditor() {
         if (!this.canSubmit()) return;
         this.draftVariant = this.applied.variant;
+        this.draftOriginVersion = this.applied.originVersion ?? this.draftVariant.version;
+        this.draftSavedId = this.applied.savedId ?? null;
         this.text.value = this.applied.text;
-        this.base.textContent = `Utgångspunkt: ${this.draftVariant.label} (version ${this.draftVariant.version})`;
+        this.rememberDraftBaseline();
+        this.renderDraftBase();
         this.editor.showModal();
+        this.library.open();
         this.refreshDraft();
         this.text.focus({preventScroll: true});
         this.syncControls();
+    }
+
+    renderDraftBase() {
+        const current = this.draftVariant;
+        this.base.textContent = `Utgångspunkt: ${current.label} (version ${current.version})`;
+        if (this.draftOriginVersion !== current.version) {
+            this.base.textContent += `. Sparad med version ${this.draftOriginVersion}; den egna texten behålls.`;
+        }
+    }
+
+    rememberDraftBaseline() {
+        this.draftBaseline = {text: normalizeEditorialPrompt(this.text.value),
+            id: this.draftVariant.id, version: this.draftOriginVersion};
+    }
+
+    draftChanged() {
+        return !!this.draftBaseline && (normalizeEditorialPrompt(this.text.value) !== this.draftBaseline.text
+            || this.draftVariant.id !== this.draftBaseline.id || this.draftOriginVersion !== this.draftBaseline.version);
+    }
+
+    loadSavedDraft(record) {
+        if (!this.editor.open || this.locked) return;
+        const variant = this.catalog.variants.find(item => item.id === record.base_id);
+        if (!variant) return; // Library validation already rejects unknown ids.
+        this.draftVariant = variant;
+        this.draftOriginVersion = record.base_version;
+        this.draftSavedId = record.id;
+        this.text.value = record.text;
+        this.rememberDraftBaseline();
+        this.renderDraftBase();
+        this.refreshDraft();
     }
 
     refreshDraft() {
@@ -255,16 +295,24 @@ class LocalPromptEditor {
         this.error.textContent = problem;
         this.text.setAttribute("aria-invalid", problem ? "true" : "false");
         this.applyButton.disabled = !!problem || this.locked;
+        this.library.updateControls();
     }
 
     resetDraft() {
-        if (!this.editor.open || !this.draftVariant || this.locked) return;
+        if (!this.editor.open || !this.draftVariant || this.locked || this.library.confirmDialog.open) return;
         this.text.value = this.draftVariant.editable_prompt;
+        this.draftOriginVersion = this.draftVariant.version;
+        this.library.resetLink();
+        this.renderDraftBase();
         this.refreshDraft();
     }
 
     clearDraft() {
+        this.library.close();
         this.draftVariant = null;
+        this.draftOriginVersion = null;
+        this.draftSavedId = null;
+        this.draftBaseline = null;
         this.text.value = "";
         this.error.textContent = "";
         this.count.textContent = "";
@@ -281,14 +329,15 @@ class LocalPromptEditor {
     }
 
     applyDraft() {
-        if (this.locked || !this.editor.open || !this.draftVariant) return;
+        if (this.locked || !this.editor.open || !this.draftVariant || this.library.confirmDialog.open) return;
         if (validateEditorialPrompt(this.text.value, this.catalog.max_prompt_chars)) {
             this.refreshDraft();
             return;
         }
         const text = normalizeEditorialPrompt(this.text.value);
         const variant = this.draftVariant;
-        this.applied = Object.freeze({variant, text, customized: text !== variant.editable_prompt});
+        this.applied = Object.freeze({variant, text, customized: text !== variant.editable_prompt,
+            originVersion: this.draftOriginVersion, savedId: this.draftSavedId});
         this.dismissEditor();
         this.renderApplied();
     }

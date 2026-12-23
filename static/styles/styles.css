@@ -651,3 +651,147 @@ form .prompt-editor-link:disabled {
         align-items: stretch;
     }
 }
+
+/* A little wider than 14C, retaining margins inside an embedded viewport. */
+#promptEditorDialog {
+    width: min(720px, calc(100% - 48px));
+    max-width: calc(100% - 48px);
+}
+.prompt-confirm-dialog {
+    width: min(460px, calc(100% - 24px));
+}
+#promptLibraryConfirmMessage {
+    line-height: 1.5;
+    overflow-wrap: anywhere;
+    margin: 0 0 16px;
+}
+.prompt-library {
+    border: 1px solid #d2dbe3;
+    border-radius: 6px;
+    background: #f8fafc;
+    padding: 9px 12px;
+    margin: 0 0 12px;
+}
+.prompt-library > summary {
+    color: #005293;
+    font-weight: 600;
+    font-size: 0.9rem;
+    cursor: pointer;
+}
+#promptLibraryCount {
+    color: #555;
+    font-weight: normal;
+    font-size: 0.8rem;
+}
+.prompt-library-note {
+    font-size: 0.81rem;
+    line-height: 1.45;
+    color: #555;
+    margin: 8px 0;
+}
+.prompt-dialog .prompt-library label {
+    margin-top: 8px;
+}
+.prompt-library-row, .prompt-library-actions {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 6px;
+}
+.prompt-library-row > select, .prompt-library-row > input {
+    flex: 1 1 165px;
+    min-width: 0;
+    max-width: 100%;
+    box-sizing: border-box;
+    padding: 6px 8px;
+    border: 1px solid #aebdcb;
+    border-radius: 4px;
+    font: inherit;
+    font-size: 0.9rem;
+    background: white;
+}
+.prompt-library button {
+    padding: 7px 10px;
+    font-size: 0.82rem;
+}
+.prompt-library-actions {
+    margin-top: 10px;
+}
+.prompt-library button:disabled,
+.prompt-dialog .prompt-secondary:disabled {
+    color: #777;
+    background: #f2f2f2;
+    border: 1px solid #ddd;
+    cursor: not-allowed;
+    opacity: 1;
+}
+#promptLibraryStatus {
+    font-size: 0.82rem;
+    line-height: 1.45;
+    color: #555;
+    overflow-wrap: anywhere;
+    margin: 8px 0 0;
+}
+#promptLibraryStatus[data-kind="error"] {
+    color: #a32121;
+}
+#promptLibraryStatus:empty {
+    display: none;
+}
+.prompt-library summary:focus-visible,
+.prompt-library select:focus-visible,
+.prompt-library input:focus-visible {
+    outline: 3px solid #005293;
+    outline-offset: 2px;
+}
+@media (max-width: 500px) {
+    #promptEditorDialog {
+        width: calc(100% - 24px);
+        max-width: calc(100% - 24px);
+    }
+    .prompt-library-row > select, .prompt-library-row > input {
+        flex-basis: 100%;
+    }
+}
+
+/* Personal library selection above the draft; draft actions below it. */
+.prompt-saved-name {
+    font-size: 0.9rem;
+    color: #555;
+    margin: 0 0 8px;
+    overflow-wrap: anywhere;
+}
+#promptSavedName {
+    font-weight: 600;
+    color: #333;
+}
+.prompt-dialog-save-actions {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 8px;
+}
+#promptLibraryStatus:not(:empty) {
+    margin: 0 0 12px;
+}
+#promptNewName {
+    box-sizing: border-box;
+    width: 100%;
+    padding: 8px;
+    border: 1px solid #aebdcb;
+    border-radius: 4px;
+    font: inherit;
+}
+#promptNewName:focus-visible {
+    outline: 3px solid #005293;
+    outline-offset: 2px;
+}
+#promptLibraryNameError:not(:empty) {
+    color: #a32121;
+    font-size: 0.85rem;
+    margin: 6px 0;
+    overflow-wrap: anywhere;
+}
+#promptLibraryNameError:empty {
+    display: none;
+}

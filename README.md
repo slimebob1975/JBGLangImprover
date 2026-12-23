@@ -302,7 +302,7 @@ the upload is rejected before preflight with `upload_prompt_stale`
 and a reload instruction. Older clients may omit both. This prevents
 silently switching editorial/common versions on an already-open page.
 
-### Choosing and editing local instructions (14C)
+### Choosing and editing local instructions (14C–D)
 
 The compact dropdown starts each fresh page at IAF-standard. Select
 **IAF-standard** or **Kommunikatör standard** and use **Redigera
@@ -324,10 +324,50 @@ cannot be applied.
   Confirmed pre-job errors restore the selection and text; repeated
   downloads never start another review.
 
-No custom prompt text is stored in the browser in 14C: the draft and
-applied state exist only for the current page. Named stored instructions
-and import/export follow in 14D. The level slider and separate global
-review remain unchanged.
+#### Personal instructions (14D)
+
+Expand **Personliga instruktioner** in the editor. Editing or applying
+ordinary drafts does not save them automatically; each fresh page still
+starts at IAF-standard.
+
+- Use the library list, **Läs in**, **Ta bort**, **Importera** and
+  **Exportera** in the expandable section. Loading an entry puts it in
+  the draft; confirm before discarding unsaved changes.
+- Below the text, the name of the loaded/saved instruction is shown
+  (or Ej sparad). **Spara** opens a name popup for a new personal
+  instruction. It is enabled only for valid modified text, compared
+  with its saved text or its built-in standard if not linked.
+- **Uppdatera** is enabled only for modified text linked to a saved
+  instruction, including an entry previously loaded from the library.
+  It updates that instruction, not a different highlighted entry,
+  keeping its name; confirmation is required. **Ta bort** requires
+  confirmation and removes the saved entry without changing the
+  open draft.
+- Only **Klar** applies the draft to the current review; cancelling the
+  editor does not undo a deliberately confirmed library operation.
+  Reset restores the draft's originating variant's current standard;
+  it does not change any saved instruction.
+- **Exportera** downloads a versioned Klarspråkshjälpen JSON file.
+  **Importera** validates the entire file and asks for confirmation;
+  it adds entries only, never overwrites or applies them. All entries
+  are rejected if any entry is invalid, conflicts by name or id, or
+  exceeds the limits. For a known base with a differing version, the
+  saved text/version are retained and displayed; current catalog
+  versions and locked policy always apply to reviews.
+
+The personal library is stored in this browser profile and service
+origin, not in an account or on the server. It is not encrypted;
+other users of the same browser profile may read it. Do not save
+document text, confidential case data, or keys. Export files are
+plaintext. At most 20 instructions, 60 Unicode code points per name
+and 12,000 per text are allowed (text limit from catalog); the JSON
+file and serialized library are limited to 1 MiB UTF-8. Names are
+unique ignoring case and Unicode normalization. Unavailable or corrupt
+storage does not disable ordinary unsaved editing; no automatic recovery
+overwrites the stored data. Export a backup before clearing site data.
+If the library changes in another tab, close and reopen the editor
+before changing it. The level slider and separate global review remain
+unchanged.
 
 Both local CLI entry points use the same canonical locked policy. A
 supplied plain Markdown file provides editorial text; a well-formed
@@ -1007,8 +1047,8 @@ is accepted in both environments.
 
 See BACKLOG.md for the revised plan for selectable local prompts in
 patch 14A–E. The in-progress feature branch has the shared contract and
-server catalog (14A–B) and selectable GUI/modal editor (14C); named
-saved instructions and import/export follow in 14D. They are **not in the deployed 1.2.5
+server catalog (14A–B), selectable GUI/modal editor (14C), and named
+saved instructions and import/export (14D). They are **not in the deployed 1.2.5
 release**. Future dev releases and prod promotion are separate
 decisions.
 

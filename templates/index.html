@@ -5,6 +5,7 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>JBG klarspråkning</title>
     <link rel="icon" href="/static/favicon/favicon.ico" type="image/x-icon">
+    <script src="/static/javascript/prompt-library.js" defer></script>
     <script src="/static/javascript/prompt-editor.js" defer></script>
     <script src="/static/javascript/script.js" defer></script>  <!-- External JavaScript -->
     <link rel="stylesheet" href="/static/styles/styles.css">  <!-- External CSS -->
@@ -139,18 +140,54 @@
         <dialog id="promptEditorDialog" class="prompt-dialog" aria-labelledby="promptEditorTitle" aria-describedby="promptEditorBase">
             <h2 id="promptEditorTitle">Redigera promptinstruktioner</h2>
             <p id="promptEditorBase" class="prompt-editor-base"></p>
+            <details id="promptLibraryPanel" class="prompt-library">
+                <summary>Personliga instruktioner <span id="promptLibraryCount"></span></summary>
+                <label for="promptSavedSelect">Sparade instruktioner</label>
+                <div class="prompt-library-row">
+                    <select id="promptSavedSelect" disabled>
+                        <option value="">Välj sparad instruktion</option>
+                    </select>
+                    <button id="promptSavedLoad" type="button" class="prompt-secondary" disabled>Läs in</button>
+                    <button id="promptSavedDelete" type="button" class="prompt-secondary" disabled>Ta bort</button>
+                </div>
+                <div class="prompt-library-actions">
+                    <button id="promptSavedImport" class="prompt-secondary" type="button" disabled>Importera</button>
+                    <button id="promptSavedExport" class="prompt-secondary" type="button" disabled>Exportera</button>
+                    <input id="promptSavedFile" type="file" accept=".json,application/json" hidden disabled>
+                </div>
+            </details>
             <label for="promptEditorText">Instruktion</label>
             <textarea id="promptEditorText" rows="12" aria-describedby="promptEditorCount promptEditorError" spellcheck="false" autofocus></textarea>
             <div class="prompt-editor-validation">
                 <p id="promptEditorError" role="status"></p>
                 <span id="promptEditorCount"></span>
             </div>
+            <p class="prompt-saved-name">Namn på instruktionen: <span id="promptSavedName">Ej sparad</span></p>
+            <p id="promptLibraryStatus" role="status"></p>
             <div class="prompt-dialog-actions">
                 <button id="promptEditorReset" class="prompt-secondary" type="button">Återgå till standardtexten</button>
+                <div class="prompt-dialog-save-actions">
+                    <button id="promptSavedSave" class="prompt-secondary" type="button" disabled>Spara</button>
+                    <button id="promptSavedUpdate" class="prompt-secondary" type="button" disabled>Uppdatera</button>
+                </div>
                 <div class="prompt-dialog-end-actions">
                     <button id="promptEditorCancel" class="prompt-secondary" type="button">Avbryt</button>
                     <button id="promptEditorApply" type="button">Klar</button>
                 </div>
+            </div>
+        </dialog>
+        <dialog id="promptLibraryConfirmDialog" class="prompt-dialog prompt-confirm-dialog" aria-labelledby="promptLibraryConfirmTitle" aria-describedby="promptLibraryConfirmMessage">
+            <h2 id="promptLibraryConfirmTitle"></h2>
+            <p id="promptLibraryConfirmMessage"></p>
+            <div id="promptLibraryNameEntry" hidden>
+                <label for="promptNewName">Namn på instruktionen</label>
+                <input id="promptNewName" type="text" autocomplete="off" placeholder="Högst 60 tecken" aria-describedby="promptLibraryNameError promptLibraryNameNote">
+                <p id="promptLibraryNameError" role="status"></p>
+                <p id="promptLibraryNameNote" class="prompt-library-note">Sparade instruktioner och exportfiler är okrypterade. Andra som använder samma webbläsarprofil kan läsa dem. Spara inte dokumenttext eller känsliga ärendeuppgifter.</p>
+            </div>
+            <div class="prompt-dialog-end-actions">
+                <button id="promptLibraryConfirmCancel" type="button" class="prompt-secondary" autofocus>Avbryt</button>
+                <button id="promptLibraryConfirmApply" type="button">Bekräfta</button>
             </div>
         </dialog>
         <dialog id="promptSwitchDialog" class="prompt-dialog prompt-switch-dialog" aria-labelledby="promptSwitchTitle" aria-describedby="promptSwitchMessage">
