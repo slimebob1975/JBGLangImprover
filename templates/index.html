@@ -5,6 +5,7 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>JBG klarspråkning</title>
     <link rel="icon" href="/static/favicon/favicon.ico" type="image/x-icon">
+    <script src="/static/javascript/prompt-editor.js" defer></script>
     <script src="/static/javascript/script.js" defer></script>  <!-- External JavaScript -->
     <link rel="stylesheet" href="/static/styles/styles.css">  <!-- External CSS -->
 </head>
@@ -56,8 +57,17 @@
                 <div class="edit-level-scale"><span aria-hidden="true">Färre ingrepp</span><output id="editLevelDisplay" for="editLevel" aria-hidden="true">Noggrann</output><span aria-hidden="true">Mer ingående</span></div>
             </div>
 
-            <label for="editablePrompt" title="Instruktionen styr förslagen inom enskilda stycken, tabellceller, textrutor, fotnoter, sidhuvuden och sidfötter. Den påverkar inte granskningen av dokumentet som helhet. Ändra standardtexten om du vill ge särskilda instruktioner.">Anpassa den lokala promptinstruktionen:</label>
-            <textarea id="editablePrompt" name="editablePrompt" rows="6" placeholder="Laddar policy..." required></textarea>
+            <div class="prompt-selection">
+                <label for="promptVariant" title="Instruktionen styr den lokala granskningen av enskilda textavsnitt, inte dokumentets struktur och upplägg.">Promptinstruktion för lokal granskning:</label>
+                <select id="promptVariant" disabled aria-describedby="promptVariantDescription promptVariantState">
+                    <option value="">Laddar promptinstruktioner…</option>
+                </select>
+                <p id="promptVariantDescription" class="prompt-variant-description"></p>
+                <div class="prompt-selection-actions">
+                    <span id="promptVariantState" role="status"></span>
+                    <button id="editPromptButton" class="prompt-editor-link" type="button" aria-haspopup="dialog" disabled>Redigera promptinstruktioner</button>
+                </div>
+            </div>
             </fieldset>
 
             <!-- Panel 3: Dokumentinställningar (granskning på dokumentnivå) -->
@@ -113,7 +123,7 @@
             </fieldset>
 
             <!-- The start button!!! -->
-            <button id="button" name="button" type="submit" title="Börja din språkgranskning!">Starta</button>
+            <button id="button" name="button" type="submit" disabled title="Börja din språkgranskning!">Starta</button>
         </form>
         <!-- Overlagget ligger utanfor det normala dokumentflodet. -->
         <div id="spinner-container" hidden>
@@ -126,6 +136,31 @@
             </div>
         </div>
         <p id="status" role="status"></p>
+        <dialog id="promptEditorDialog" class="prompt-dialog" aria-labelledby="promptEditorTitle" aria-describedby="promptEditorBase">
+            <h2 id="promptEditorTitle">Redigera promptinstruktioner</h2>
+            <p id="promptEditorBase" class="prompt-editor-base"></p>
+            <label for="promptEditorText">Instruktion</label>
+            <textarea id="promptEditorText" rows="12" aria-describedby="promptEditorCount promptEditorError" spellcheck="false" autofocus></textarea>
+            <div class="prompt-editor-validation">
+                <p id="promptEditorError" role="status"></p>
+                <span id="promptEditorCount"></span>
+            </div>
+            <div class="prompt-dialog-actions">
+                <button id="promptEditorReset" class="prompt-secondary" type="button">Återgå till standardtexten</button>
+                <div class="prompt-dialog-end-actions">
+                    <button id="promptEditorCancel" class="prompt-secondary" type="button">Avbryt</button>
+                    <button id="promptEditorApply" type="button">Klar</button>
+                </div>
+            </div>
+        </dialog>
+        <dialog id="promptSwitchDialog" class="prompt-dialog prompt-switch-dialog" aria-labelledby="promptSwitchTitle" aria-describedby="promptSwitchMessage">
+            <h2 id="promptSwitchTitle">Byta promptvariant?</h2>
+            <p id="promptSwitchMessage"></p>
+            <div class="prompt-dialog-end-actions">
+                <button id="promptSwitchCancel" class="prompt-secondary" type="button" autofocus>Avbryt</button>
+                <button id="promptSwitchConfirm" type="button">Byt promptvariant</button>
+            </div>
+        </dialog>
         <dialog id="reviewDetails" aria-labelledby="reviewDetailsTitle" aria-describedby="reviewDetailsMessage">
             <h2 id="reviewDetailsTitle"></h2>
             <p id="reviewDetailsMessage"></p>

@@ -55,6 +55,33 @@ fetch("/me")
 
 // The API owns the profile boundaries and descriptions.
 let editLevelConfig = null;
+let promptEditor = null;
+
+function syncPromptStartButton() {
+    const button = document.getElementById("button");
+    if (button.type === "submit" && !reviewStarted) {
+        button.disabled = !promptEditor || !promptEditor.canSubmit();
+    }
+}
+
+async function initPromptEditor() {
+    try {
+        promptEditor = new LocalPromptEditor(syncPromptStartButton);
+        await promptEditor.load();
+    } catch {
+        // Asset/DOM mismatch must not silently fall back to a prompt.
+        promptEditor = null;
+        const state = document.getElementById("promptVariantState");
+        if (state) {
+            state.dataset.kind = "error";
+            state.textContent = "Promptinstruktionerna kunde inte laddas. Ladda om sidan.";
+        }
+        for (const id of ["promptVariant", "editPromptButton", "button"]) {
+            const control = document.getElementById(id);
+            if (control) control.disabled = true;
+        }
+    }
+}
 function getEditLevelProfile(level) {
     return editLevelConfig.profiles.find(profile => level <= profile.max_level);
 }
@@ -97,9 +124,13 @@ async function initEditLevel() {
 // Load saved API key from localStorage on page load
 document.addEventListener("DOMContentLoaded", () => {
     initEditLevel();
-    const savedKey = localStorage.getItem("openai_api_key");
-    if (savedKey) {
-      document.getElementById("apiKey").value = savedKey;
+    initPromptEditor();
+    // Storage may be unavailable in an embedded or privacy-restricted page.
+    try {
+        const savedKey = localStorage.getItem("openai_api_key");
+        if (savedKey) document.getElementById("apiKey").value = savedKey;
+    } catch {
+        // Manual API-key entry continues to work.
     }
 
     const temperatureSlider = document.getElementById("temperature");
@@ -121,19 +152,6 @@ document.addEventListener("DOMContentLoaded", () => {
         });
     }
 
-    // Fetch editable prompt
-    fetch('/get_editable_prompt/')
-    .then(response => {
-        if (!response.ok) throw new Error("Prompt catalog unavailable");
-        return response.json();
-    })
-    .then(data => {
-        if (typeof data.editable_prompt !== "string") throw new Error("Invalid prompt response");
-        document.getElementById("editablePrompt").value = data.editable_prompt;
-    })
-    .catch(() => {
-        console.error("Failed to fetch editable prompt.");
-    });
   });
 
 function applyTemperaturePolicy() {
@@ -183,6 +201,7 @@ const uploadRejectionMessages = {
     upload_file_invalid: [400, "Välj en giltig Word-fil (.docx)."],
     upload_settings_invalid: [400, "Kontrollera inställningarna för granskningen."],
     upload_form_invalid: [422, "Kontrollera filen och inställningarna för granskningen."],
+    upload_prompt_stale: [400, "Promptkatalogen har ändrats. Ladda om sidan innan du startar granskningen."],
     upload_prompt_invalid: [400, "Promptvalet eller instruktionen är ogiltig. Kontrollera valet, längden (högst 12 000 tecken) och eventuella otillåtna markörer."],
     upload_unavailable: [503, "Tjänsten kan inte förbereda språkgranskningen just nu. Försök igen senare."],
 };
@@ -221,7 +240,7 @@ document.getElementById("uploadForm").addEventListener("submit", async (e) => {
     const file = fileInput.files[0];
     const apiKey = document.getElementById("apiKey").value.trim();
     const model = document.getElementById("model").value;
-    const editablePrompt = document.getElementById("editablePrompt").value.trim();
+    const prompt = promptEditor?.submission();
     const temperature = parseFloat(document.getElementById("temperature").value);
     const includeMotivations = document.getElementById("includeMotivations").checked;
     const docxMode = document.querySelector('input[name="docxMode"]:checked').value;
@@ -231,6 +250,11 @@ document.getElementById("uploadForm").addEventListener("submit", async (e) => {
 
     if (!file || !apiKey) {
         updateStatus("❌ Du måste välja en fil och ange din API-nyckel.", "status-error");
+        return;
+    }
+
+    if (!prompt) {
+        updateStatus("Välj en tillgänglig promptvariant och stäng prompteditorn. Ladda om sidan om instruktionerna saknas.", "status-error");
         return;
     }
 
@@ -247,7 +271,10 @@ document.getElementById("uploadForm").addEventListener("submit", async (e) => {
     formData.append("file", file);
     formData.append("api_key", apiKey);
     formData.append("model", model);
-    formData.append("editable_prompt", editablePrompt);
+    formData.append("prompt_id", prompt.id);
+    formData.append("expected_prompt_version", prompt.version);
+    formData.append("expected_prompt_policy_version", prompt.policyVersion);
+    if (prompt.override !== null) formData.append("editable_prompt", prompt.override);
     if (editLevelConfig) formData.append("edit_level", document.getElementById("editLevel").value);
     formData.append("temperature", temperature);
     formData.append("include_motivations", includeMotivations);
@@ -265,8 +292,8 @@ document.getElementById("uploadForm").addEventListener("submit", async (e) => {
         if (!res.ok) {
             const message = await readUploadRejection(res);
             if (message) {
-                restoreRejectedUpload();
                 reviewStarted = false;
+                restoreRejectedUpload();
                 updateStatus(message + " Ingen språkgranskning startades.", "status-error");
                 return;
             }
@@ -540,88 +567,13 @@ function updateStatus(message, className) {
 // En startad eller osäker körning behåller spärren. Endast en bekräftad
 // avvisning före jobbstart får återställa formulärets tidigare tillstånd.
 function lockUI() {
-    const ids = ["documentFile", "apiKey", "model", "editablePrompt", "editLevel", "temperature", "includeMotivations", "globalReview", "includeAboutSection", "computeLix", "simpleMarking", "trackedChanges", "button"];
+    const ids = ["documentFile", "apiKey", "model", "editLevel", "temperature", "includeMotivations", "globalReview", "includeAboutSection", "computeLix", "simpleMarking", "trackedChanges", "button"];
     const controls = ids.map(id => document.getElementById(id)).filter(Boolean);
     const previous = controls.map(el => [el, el.disabled]);
+    const restoreEditor = promptEditor.lock();
     controls.forEach(el => { el.disabled = true; });
-    return () => previous.forEach(([el, disabled]) => { el.disabled = disabled; });
+    return () => {
+        previous.forEach(([el, disabled]) => { el.disabled = disabled; });
+        restoreEditor();
+    };
 }
-
-
-document.getElementById("uploadForm").addEventListener("submit_old", async (e) => {
-    e.preventDefault();
-
-    const fileInput = document.getElementById("documentFile");
-    const file = fileInput.files[0];
-    const apiKey = document.getElementById("apiKey").value.trim();
-    const model = document.getElementById("model").value;
-    const editablePrompt = document.getElementById("editablePrompt").value.trim();
-    const temperature = parseFloat(document.getElementById("temperature").value);
-    const includeMotivations = document.getElementById("includeMotivations").checked;
-    const docxMode = document.querySelector('input[name="docxMode"]:checked').value;
-
-    // Lock all elements on page
-    document.getElementById("documentFile").disabled = true;
-    document.getElementById("apiKey").disabled = true;
-    document.getElementById("model").disabled = true;
-    document.getElementById("editablePrompt").disabled = true;
-    document.getElementById("temperature").disabled = true;
-    document.getElementById("includeMotivations").disabled = true;
-    document.getElementById("simpleMarking").disabled = true;
-    document.getElementById("trackedChanges").disabled = true;
-    document.getElementById("button").disabled = true;
-
-
-    const status = document.getElementById("status");
-
-    if (!file || !apiKey) {
-        status.className = "status-error";
-        status.textContent = "❌ Du måste välja en fil och ange din API-nyckel.";
-        return;
-    }
-
-    lockUI();
-    startProcessing();
-
-    const formData = new FormData();
-    formData.append("file", file);
-    formData.append("api_key", apiKey);
-    formData.append("model", model);
-    formData.append("editable_prompt", editablePrompt);
-    if (editLevelConfig) formData.append("edit_level", document.getElementById("editLevel").value);
-    formData.append("temperature", temperature);
-    formData.append("include_motivations", includeMotivations);
-    formData.append("docx_mode", docxMode);
-
-    // Save the API key for future visits
-    localStorage.setItem("openai_api_key", apiKey);
-
-    try {
-        const response = await fetch("/upload/", {
-        method: "POST",
-        body: formData
-        });
-
-        if (!response.ok) throw new Error("Upload failed");
-
-        const blob = await response.blob();
-        const downloadUrl = URL.createObjectURL(blob);
-        const a = document.createElement("a");
-        a.href = downloadUrl;
-        a.download = file.name.replace(/\.[^.]+$/, "_klarspråkad" + file.name.slice(file.name.lastIndexOf(".")));
-        document.body.appendChild(a);
-        a.click();
-        a.remove();
-        URL.revokeObjectURL(downloadUrl);
-
-        status.className = "status-success";
-        status.textContent = "✅ Färdig! Filen laddades ner.";
-    } catch (err) {
-        console.error("Upload error:", err);
-        status.className = "status-error";
-        status.textContent = "❌ Tekniskt fel vid överföring.";
-    } finally {
-        stopProcessing();
-    }
-});
-    

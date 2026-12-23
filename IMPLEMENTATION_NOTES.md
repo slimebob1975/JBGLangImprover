@@ -1588,3 +1588,56 @@ both Word modes, submission snapshot and metadata in actual mock-rendered
 Word and run summary, and safe retry in the existing GUI.
 Live model quality and actual Word/GUI verification remain acceptance
 gates; selectable GUI is 14C. Dev/prod remain accepted 1.2.5.
+
+
+## Patch 14C – Compact prompt selector and editor (2026-12-23)
+
+Base: feature/prompt-variants at
+`26199e23ee88bd0c62001a0e01ddd729d900b636` (14B). The maintainer confirmed
+pytest and practical GUI testing passed, then committed/pushed; exact
+counts and individual Word observations were not provided. VERSION 1.2.5.
+
+The pilot's visible label is now "Kommunikatör standard" per maintainer
+request. The stable id remains kommunikator_klarsprak and variant
+version 1.0; only label metadata changes. Neither editorial text nor
+the common policy is changed. The catalog remains the source of labels
+for GUI, run summary and "Om klarspråkningen".
+
+The existing local prompt textarea is replaced with a labeled select,
+variant description, applied/custom status and edit button. The new
+static/javascript/prompt-editor.js controller validates the complete
+public catalog before enabling review, starts at IAF-standard on each
+fresh page, renders metadata as text, and keeps the selected/applied
+state separate from the temporary draft. Klar validates and applies;
+Avbryt, Escape, backdrop and native close retain applied state.
+Reset restores only the selected variant's standard in the open draft.
+Switching away from an applied customization requires an explicit
+native confirmation dialog; the main selector is inert while the
+editor is open. Native dialogs sit outside the upload form, use
+accessible names, focus restoration, bounded iframe-viewport sizing
+and internal scrolling. No browser prompt storage until 14D.
+Existing API-key read is tolerant of unavailable localStorage.
+
+Submission sends the stable selected id, the two expected version
+fields and an override only for a valid applied customization. The
+server verifies both expected versions if either is supplied, rejecting
+stale versions with safe upload_prompt_stale before preflight. Existing
+clients may omit both; legacy fields/semantics and CLI remain
+compatible. UI recognizes the confirmed pre-job code and restores
+the prior selection and instruction; normal/uncertain reviews keep
+prompt controls locked even after delivery. No new model call,
+rendering/guard, retention, edit level, or global review changes.
+The unused submit_old event handler (which referenced the removed
+textarea and predated the job protocol) is removed.
+
+Regression cases exercise actual JS handlers in the dependency-free
+fake DOM: pending/malformed catalog, standard/custom choice, draft
+validation including Unicode lengths, apply/cancel/reset/backdrop,
+switch-confirmation, focus calls, snapshot submission, version errors,
+locked prompt controls and safe retry/repeat-download. Python tests
+check API version guards and template wiring. Physical browser/iframe
+rendering and native keyboard behavior still require practical testing:
+the local headless Chromium executable was unavailable; no visual
+browser, live model or actual Word check was completed here.
+Dev/prod remain accepted 1.2.5. Named saved instructions/import/export
+are deferred to 14D.

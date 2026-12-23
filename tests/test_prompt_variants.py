@@ -53,7 +53,7 @@ class PromptCatalogTests(unittest.TestCase):
             self.assertEqual(data["max_prompt_chars"], MAX_EDITABLE_PROMPT_CHARS)
             self.assertEqual([v["id"] for v in data["variants"]], [IAF, PILOT])
             self.assertEqual([v["label"] for v in data["variants"]],
-                             ["IAF-standard", "Klarspråk – kommunikatörens förslag"])
+                             ["IAF-standard", "Kommunikatör standard"])
             for variant in data["variants"]:
                 self.assertEqual(set(variant), {"id", "label", "description", "version", "editable_prompt"})
             self.assertEqual(data["variants"][0]["editable_prompt"], self.editable)
@@ -208,6 +208,9 @@ class PromptUploadTests(unittest.TestCase):
                         "prompt_label": PRIVATE, "prompt_version": PRIVATE, "prompt_policy_version": PRIVATE}
                 if selected is not None:
                     data["prompt_id"] = selected
+                    selected_variant = next(v for v in self.catalog.variants if v.id == selected)
+                    data["expected_prompt_version"] = selected_variant.version
+                    data["expected_prompt_policy_version"] = self.catalog.policy_version
                 if override is not None:
                     data["editable_prompt"] = override
                 if level is not None:
@@ -288,6 +291,39 @@ class PromptUploadTests(unittest.TestCase):
                 self.assertTrue(any(expected.variant.label in t and PILOT in t for t in texts))
                 self.assertTrue(any("Gemensam promptpolicy" in t and expected.policy_version in t for t in texts))
                 self.assertNotIn(PRIVATE, "\n".join(texts))
+
+    def test_stale_catalog_versions_are_confirmed_no_job_rejections(self):
+        base = {"api_key": "test-key", "model": "test-model", "prompt_id": PILOT}
+        variant = next(v for v in self.catalog.variants if v.id == PILOT)
+        with isolated_app() as main, TestClient(main.app) as client, \
+             mock.patch.object(main, "check_openai_model") as preflight, \
+             mock.patch.object(main, "setup_run_logger") as logger:
+            for versions in (
+                {"expected_prompt_version": PRIVATE, "expected_prompt_policy_version": self.catalog.policy_version},
+                {"expected_prompt_version": variant.version, "expected_prompt_policy_version": PRIVATE},
+                {"expected_prompt_version": variant.version},
+                {"expected_prompt_policy_version": self.catalog.policy_version},
+                {"expected_prompt_version": "", "expected_prompt_policy_version": self.catalog.policy_version},
+            ):
+                with self.subTest(fields=list(versions)):
+                    response = client.post("/upload/", data={**base, **versions},
+                                           files={"file": ("file.docx", self.docx)})
+                    self.assertEqual(response.status_code, 400, response.text)
+                    self.assertEqual(response.json()["detail"]["code"], "upload_prompt_stale")
+                    self.assertNotIn(PRIVATE, response.text)
+            for field in ("expected_prompt_version", "expected_prompt_policy_version"):
+                response = client.post("/upload/", files=[
+                    ("file", ("file.docx", self.docx)), ("api_key", (None, "test-key")),
+                    ("model", (None, "test-model")), ("prompt_id", (None, PILOT)),
+                    (field, (None, "1.0")), (field, (None, "2.0")),
+                ])
+                self.assertEqual(response.status_code, 400, response.text)
+                self.assertEqual(response.json()["detail"]["code"], "upload_prompt_invalid")
+            preflight.assert_not_called()
+            logger.assert_not_called()
+            self.assertFalse(main.jobs_lang)
+            self.assertFalse(list(Path(main.UPLOAD_DIR).iterdir()))
+            self.assertFalse(list(Path(main.LOG_DIR).iterdir()))
 
     def test_rejections_before_metadata_job_or_runtime_file(self):
         base = {"api_key": "test-key", "model": "test-model"}

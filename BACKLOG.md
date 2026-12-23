@@ -78,7 +78,7 @@ and [static/javascript/script.js](https://github.com/slimebob1975/JBGtranscripti
   Maintainer confirmed full pytest and practical GUI result, and committed
   14A at `19bcf56b70e2456e30fafb234e14d480a3c409f0`. Exact test counts and
   individual Word observations were not reported.
-- [x] **14B – Server-owned catalog and two built-in defaults (prepared).** Establish
+- [x] **14B – Server-owned catalog and two built-in defaults (accepted).** Establish
   a single source of truth for stable ids, Swedish labels/descriptions,
   versions, exactly one default, and editable texts (e.g. a manifest with
   Markdown texts). `iaf_standard` (**IAF-standard**) is the default,
@@ -122,11 +122,13 @@ and [static/javascript/script.js](https://github.com/slimebob1975/JBGtranscripti
   server's limit into 14C–D (not the sister service's 20,000). Catalog
   reads and selection/override validation fail closed before preflight.
   GUI still shows IAF-standard textarea; only safe error handling
-  adjusted. Maintainer pytest and practical smoke test remain pending.
-- [ ] **14C – Compact GUI and modal editor.** Replace the always-visible
+  adjusted in 14B. Maintainer confirmed full pytest and GUI, committed
+  and pushed 14B at `26199e23ee88bd0c62001a0e01ddd729d900b636`.
+  Exact test counts and individual Word details were not reported.
+- [x] **14C – Compact GUI and modal editor (prepared).** Replace the always-visible
   textarea with a labeled local-review dropdown and a "Redigera
   promptinstruktioner" link/button. Start each fresh page with IAF-standard
-  selected (saved named instructions remain available). Display the
+  selected (named saved instructions follow in 14D). Display the
   selected variant and distinguish unmodified standard from edited
   text; show what variant the draft is based on. Editing a draft does
   not modify the central policy. "Klar" applies, "Avbryt", Escape and
@@ -142,6 +144,17 @@ and [static/javascript/script.js](https://github.com/slimebob1975/JBGtranscripti
   restore, one-review-per-page, failure-only popup and repeat-download
   behavior; no changing applied prompts during/after a started review.
   Preserve the 1–100 slider and separate global-review control.
+  Implementation: separate prompt-editor.js controller, native draft
+  and switch-confirmation dialogs outside the upload form. Modal
+  controls prevent variant changes with an open draft; Escape, Avbryt
+  and genuine backdrop clicks discard only that draft. Reset is
+  draft-only until Klar. New GUI submits stable id, optional edited
+  text and the two expected catalog versions; stale versions are a safe
+  pre-job rejection. Old clients remain compatible. The requested
+  new pilot display name is Kommunikatör standard; its id and editorial
+  version are unchanged. No prompt persistence until 14D. Remove the
+  obsolete submit_old listener. Full pytest and real GUI/iframe/Word
+  smoke test by the maintainer remain acceptance gates.
 - [ ] **14D – Named saved instructions and versioned import/export.** Permit
   explicit save-as, select, update with confirmation, delete and reset in
   the editor. Each personal saved instruction stores its validated text,

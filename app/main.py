@@ -267,6 +267,8 @@ async def upload_file(
     model: str = Form(""),
     editable_prompt: str = Form(""),
     prompt_id: str | None = Form(None),
+    expected_prompt_version: str | None = Form(None),
+    expected_prompt_policy_version: str | None = Form(None),
     temperature: float = Form(0.7),
     include_motivations: bool = Form(True),
     docx_mode: str = Form("tracked"),
@@ -293,7 +295,9 @@ async def upload_file(
     form = await request.form()
     ids = form.getlist("prompt_id")
     overrides = form.getlist("editable_prompt")
-    if len(ids) > 1 or len(overrides) > 1:
+    expected_versions = form.getlist("expected_prompt_version")
+    expected_policies = form.getlist("expected_prompt_policy_version")
+    if len(ids) > 1 or len(overrides) > 1 or len(expected_versions) > 1 or len(expected_policies) > 1:
         return reject_upload("upload_prompt_invalid")
     if ids:
         prompt_id = ids[0]
@@ -307,6 +311,14 @@ async def upload_file(
         resolved = resolve_review_prompt(catalog, prompt_id, editable_prompt, edit_level)
     except InvalidPromptSelection:
         return reject_upload("upload_prompt_invalid")
+    # A new GUI submits the two versions it actually displayed. If a
+    # catalog/policy changes while a page is open, reject rather than silently
+    # using different instructions. Old API clients may omit both fields.
+    if expected_versions or expected_policies:
+        if (len(expected_versions) != 1 or len(expected_policies) != 1
+                or expected_versions[0] != resolved.variant.version
+                or expected_policies[0] != resolved.policy_version):
+            return reject_upload("upload_prompt_stale")
     full_prompt = resolved.prompt_policy
     prompt_customized = resolved.customized
     edit_profile = get_edit_profile(edit_level)

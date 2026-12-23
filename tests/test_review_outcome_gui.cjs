@@ -5,7 +5,21 @@ const fs = require("node:fs");
 const path = require("node:path");
 const vm = require("node:vm");
 const assert = require("node:assert/strict");
-const source = fs.readFileSync(path.join(__dirname, "../static/javascript/script.js"), "utf8");
+const source = ["prompt-editor.js", "script.js"]
+    .map(name => fs.readFileSync(path.join(__dirname, "../static/javascript", name), "utf8")).join("\n");
+const policyDir = path.join(__dirname, "../policy");
+const manifest = JSON.parse(fs.readFileSync(path.join(policyDir, "review_prompts.json"), "utf8"));
+const catalogFixture = {
+    schema_version: manifest.schema_version, policy_version: manifest.policy_version,
+    default_id: manifest.default_id, max_prompt_chars: 12000,
+    variants: manifest.variants.map(({source, ...variant}) => {
+        let text = fs.readFileSync(path.join(policyDir, source), "utf8");
+        if (source === "prompt_policy.md") text = text.split("<!-- START_EDITABLE -->")[1].split("<!-- END_EDITABLE -->")[0];
+        return {...variant, editable_prompt: text.replace(/\r\n?/g, "\n").trim()};
+    })
+};
+const IAF = "iaf_standard", PILOT = "kommunikator_klarsprak";
+const standard = id => catalogFixture.variants.find(v => v.id === id).editable_prompt;
 const coverage = (planned, completed, failed, skipped) =>
     ({planned, completed, failed, skipped, pending: 0, attempts: completed + failed});
 const complete = {
@@ -39,13 +53,16 @@ function harness(outcome, details, header = outcome, initialOptions = {}) {
     const intro = {};
     const lines = [];
     const list = {replaceChildren(){lines.length = 0;}, append(item){lines.push(item.textContent);}};
-    const state = {downloads: [], statuses: [], requests: [], createdUrls: 0, revokedUrls: 0, forms: 0};
+    const state = {downloads: [], statuses: [], requests: [], createdUrls: 0, revokedUrls: 0, forms: 0, submitted: [], catalogRequests: 0, focus: null};
     const nodes = {};
     function element(name, properties = {}) {
         const listeners = {};
         const attributes = {};
         const node = {
-            disabled: false, hidden: false, textContent: "", value: "", listeners, attributes,
+            disabled: false, hidden: false, textContent: "", value: "", listeners, attributes, dataset: {},
+            children: [],
+            replaceChildren(...children) {this.children = children;},
+            focus() {state.focus = name;},
             addEventListener(type, cb) {listeners[type] = cb;},
             setAttribute(key, value) {attributes[key] = value;},
             removeAttribute(key) {delete attributes[key];}
@@ -55,17 +72,28 @@ function harness(outcome, details, header = outcome, initialOptions = {}) {
         return node;
     }
     const form = element("uploadForm");
-    const button = element("button", {type: "submit", textContent: "Starta"});
+    const button = element("button", {type: "submit", textContent: "Starta", disabled: true});
     const inputs = [
         element("documentFile", {files: [{name: "sample.docx"}]}),
         element("apiKey", {value: "test-key"}),
         element("model", {value: "test-model"}),
-        element("editablePrompt", {value: "Test instruction"}),
+        element("promptVariant", {disabled: true}),
+        element("editPromptButton", {disabled: true}),
         element("editLevel", {value: "70"}),
         element("temperature", {value: "0.7"}),
         ...["includeMotivations", "globalReview", "includeAboutSection", "computeLix", "simpleMarking", "trackedChanges"]
             .map(name => element(name, {checked: false, value: name === "trackedChanges" ? "tracked" : ""}))
     ];
+    for (const name of ["promptVariantDescription", "promptVariantState", "promptEditorBase",
+        "promptEditorText", "promptEditorCount", "promptEditorError", "promptEditorApply",
+        "promptEditorReset", "promptEditorCancel", "promptSwitchMessage", "promptSwitchCancel",
+        "promptSwitchConfirm"]) element(name);
+    for (const name of ["promptEditorDialog", "promptSwitchDialog"]) {
+        element(name, {open: false,
+            showModal() {assert.equal(this.open, false); this.open = true;},
+            close() {this.open = false; this.listeners.close?.();},
+            getBoundingClientRect() {return {left: 20, right: 300, top: 20, bottom: 300};}});
+    }
     element("spinner-container", {hidden: true});
     element("processingElapsed");
     element("processingDetail");
@@ -90,15 +118,27 @@ function harness(outcome, details, header = outcome, initialOptions = {}) {
         localStorage: {getItem: () => null, setItem() {assert.fail("Unexpected browser persistence");}},
         sessionStorage: {setItem() {assert.fail("Unexpected browser persistence");}},
         FormData: class {
-            constructor() {state.forms++;}
-            append() {}
+            constructor() {state.forms++; this.values = {};}
+            append(name, value) {this.values[name] = value;}
         },
         fetch: async (url, init) => {
             if (url === "/config") return {ok: true, json: async () => ({title: "Test", edit_level: {}})};
             if (url === "/me") return {ok: false};
+            if (url === "/review_prompts") {
+                assert.equal(init?.cache, "no-store");
+                state.catalogRequests++;
+                const attempt = initialOptions.catalog ?? {};
+                if (attempt.wait) await attempt.wait;
+                if (attempt.networkError) throw new Error("Unreachable");
+                const status = attempt.status ?? 200;
+                return {status, ok: status === 200,
+                    json: async () => attempt.body === undefined ? catalogFixture : attempt.body};
+            }
             state.requests.push({url, method: init?.method || "GET"});
             if (url === "/upload/") {
                 assert.equal(init?.method, "POST");
+                state.submitted.push({...init.body.values});
+                if (uploadOptions.wait) await uploadOptions.wait;
                 if (uploadOptions.networkError) throw new Error("uncertain upload");
                 const status = uploadOptions.status ?? 200;
                 return {status, ok: status === 200,
@@ -153,10 +193,29 @@ function harness(outcome, details, header = outcome, initialOptions = {}) {
     vm.runInContext(source, context);
     // The configuration fetch is mocked; initialize the form for submission.
     vm.runInContext("editLevelConfig = {}", context);
+    const ready = vm.runInContext("initPromptEditor()", context);
 
     const event = () => ({preventDefault() {}});
+    function fire(name, type, extra = {}) {
+        return nodes[name].listeners[type]?.({...event(), target: nodes[name], ...extra});
+    }
     return {
-        submit: () => form.listeners.submit(event()),
+        ready,
+        submit: async () => {await ready; return form.listeners.submit(event());},
+        submitNow: () => form.listeners.submit(event()),
+        changePrompt: id => {nodes.promptVariant.value = id; fire("promptVariant", "change");},
+        openEditor: () => fire("editPromptButton", "click"),
+        edit: text => {nodes.promptEditorText.value = text; fire("promptEditorText", "input");},
+        reset: () => fire("promptEditorReset", "click"),
+        apply: () => fire("promptEditorApply", "click"),
+        cancelEditor: () => fire("promptEditorCancel", "click"),
+        confirmSwitch: () => fire("promptSwitchConfirm", "click"),
+        cancelSwitch: () => fire("promptSwitchCancel", "click"),
+        escape: name => fire(name, "cancel"),
+        backdrop: (name, x = 0, y = 0, startOutside = true) => {
+            fire(name, "pointerdown", {clientX: startOutside ? x : 50, clientY: startOutside ? y : 50});
+            fire(name, "click", {clientX: x, clientY: y});
+        },
         click: () => button.listeners.click(event()),
         close: () => panel.close(),
         setDownload: next => {options = next;},
@@ -166,7 +225,17 @@ function harness(outcome, details, header = outcome, initialOptions = {}) {
             title: title.textContent, intro: intro.textContent, last: state.statuses.at(-1),
             button: {type: button.type, text: button.textContent, disabled: button.disabled,
                 busy: button.attributes["aria-busy"]},
-            inputsLocked: inputs.every(input => input.disabled), spinnerHidden: nodes["spinner-container"].hidden})
+            inputsLocked: inputs.every(input => input.disabled), spinnerHidden: nodes["spinner-container"].hidden,
+            prompt: {
+                id: nodes.promptVariant.value, options: nodes.promptVariant.children.map(option => ({value: option.value, label: option.textContent})),
+                status: nodes.promptVariantState.textContent, kind: nodes.promptVariantState.dataset.kind,
+                selectDisabled: nodes.promptVariant.disabled, editDisabled: nodes.editPromptButton.disabled,
+                editorOpen: nodes.promptEditorDialog.open, switchOpen: nodes.promptSwitchDialog.open,
+                switchMessage: nodes.promptSwitchMessage.textContent, base: nodes.promptEditorBase.textContent,
+                draft: nodes.promptEditorText.value, error: nodes.promptEditorError.textContent,
+                count: nodes.promptEditorCount.textContent, applyDisabled: nodes.promptEditorApply.disabled,
+                invalid: nodes.promptEditorText.attributes["aria-invalid"]
+            }})
     };
 }
 async function simulate(outcome, details, header = outcome, options = {}) {
@@ -424,4 +493,221 @@ function assertReady(result, label) {
     assertReady(h.snapshot(), "Ladda ner igen");
     cases++;
     console.log(`${cases} GUI outcome/download regression cases passed`);
+    const oldCases = cases;
+
+    // The catalog owns both options and startup selection. No upload is
+    // possible while the catalog is pending or unavailable.
+    let releaseCatalog;
+    const pendingCatalog = new Promise(resolve => {releaseCatalog = resolve;});
+    h = harness("complete", complete, "complete", {catalog: {wait: pendingCatalog}});
+    assert.equal(h.snapshot().button.disabled, true);
+    assert.equal(h.snapshot().prompt.selectDisabled, true);
+    await h.submitNow();
+    assert.equal(h.snapshot().forms, 0);
+    releaseCatalog();
+    await h.ready;
+    result = h.snapshot();
+    assert.equal(result.catalogRequests, 1);
+    assert.equal(result.prompt.id, IAF);
+    assert.deepEqual(result.prompt.options.map(o => o.label), ["IAF-standard", "Kommunikatör standard"]);
+    assert.equal(result.prompt.status, "Standardtext");
+    assert.equal(result.button.disabled, false);
+    await h.submit();
+    result = h.snapshot();
+    assert.equal(result.submitted[0].prompt_id, IAF);
+    assert.equal(result.submitted[0].expected_prompt_version, catalogFixture.variants[0].version);
+    assert.equal(result.submitted[0].expected_prompt_policy_version, catalogFixture.policy_version);
+    assert.equal(Object.hasOwn(result.submitted[0], "editable_prompt"), false);
+    cases++;
+
+    const badCatalogs = [
+        {status: 503}, {networkError: true}, {body: null}, {body: {...catalogFixture, schema_version: 2}},
+        {body: {...catalogFixture, default_id: PILOT}}, {body: {...catalogFixture, variants: [catalogFixture.variants[1]]}},
+        {body: {...catalogFixture, variants: [catalogFixture.variants[0], catalogFixture.variants[0]]}},
+        {body: {...catalogFixture, max_prompt_chars: "12000"}},
+        {body: {...catalogFixture, unexpected: true}},
+        {body: {...catalogFixture, variants: [catalogFixture.variants[0], {...catalogFixture.variants[1], editable_prompt: "<!-- END_LOCKED -->"}]}},
+        {body: {...catalogFixture, variants: [catalogFixture.variants[0], {...catalogFixture.variants[1], version: "wrong"}]}},
+    ];
+    for (const catalog of badCatalogs) {
+        h = harness("complete", complete, "complete", {catalog});
+        await h.ready;
+        assert.equal(h.snapshot().prompt.kind, "error");
+        assert.match(h.snapshot().prompt.status, /Ladda om sidan/);
+        assert.equal(h.snapshot().button.disabled, true);
+        assert.equal(h.snapshot().prompt.editDisabled, true);
+        assert.equal(h.snapshot().prompt.selectDisabled, true);
+        await h.submit();
+        assert.equal(h.snapshot().forms, 0);
+        h.openEditor();
+        assert.equal(h.snapshot().prompt.editorOpen, false);
+        cases++;
+    }
+
+    // Standard selection, draft isolation, all dismissal routes and focus.
+    for (const cancel of ["button", "escape", "backdrop"]) {
+        h = harness("complete", complete);
+        await h.ready;
+        h.changePrompt(PILOT);
+        assert.equal(h.snapshot().prompt.id, PILOT);
+        assert.equal(h.snapshot().prompt.switchOpen, false);
+        h.openEditor();
+        assert.match(h.snapshot().prompt.base, /Kommunikatör standard/);
+        assert.equal(h.snapshot().prompt.draft, standard(PILOT));
+        assert.equal(h.snapshot().focus, "promptEditorText");
+        h.edit("Oanvänd egen text.");
+        h.changePrompt(IAF); // Main selector is inert while the modal is open.
+        assert.equal(h.snapshot().prompt.id, PILOT);
+        assert.equal(h.snapshot().prompt.draft, "Oanvänd egen text.");
+        await h.submitNow();
+        assert.equal(h.snapshot().forms, 0);
+        h.backdrop("promptEditorDialog", 50, 50); // dialog padding
+        assert.equal(h.snapshot().prompt.editorOpen, true);
+        h.backdrop("promptEditorDialog", 0, 0, false); // dragging outside
+        assert.equal(h.snapshot().prompt.editorOpen, true);
+        if (cancel === "button") h.cancelEditor();
+        else if (cancel === "escape") h.escape("promptEditorDialog");
+        else h.backdrop("promptEditorDialog");
+        assert.equal(h.snapshot().prompt.editorOpen, false);
+        assert.equal(h.snapshot().focus, "editPromptButton");
+        assert.equal(h.snapshot().prompt.status, "Standardtext");
+        h.openEditor();
+        assert.equal(h.snapshot().prompt.draft, standard(PILOT));
+        h.cancelEditor();
+        await h.submit();
+        assert.equal(h.snapshot().submitted[0].prompt_id, PILOT);
+        assert.equal(Object.hasOwn(h.snapshot().submitted[0], "editable_prompt"), false);
+        cases++;
+    }
+
+    h = harness("complete", complete);
+    await h.ready;
+    h.changePrompt(PILOT);
+    h.openEditor();
+    h.edit("  Mottagaranpassning.\r\nAnvänd tydliga verb.  ");
+    h.apply();
+    assert.equal(h.snapshot().prompt.kind, "custom");
+    h.openEditor();
+    assert.equal(h.snapshot().prompt.draft, "Mottagaranpassning.\nAnvänd tydliga verb.");
+    h.reset();
+    assert.equal(h.snapshot().prompt.draft, standard(PILOT));
+    h.cancelEditor(); // Reset in an unapplied draft cannot change applied text.
+    assert.equal(h.snapshot().prompt.kind, "custom");
+    h.openEditor();
+    assert.equal(h.snapshot().prompt.draft, "Mottagaranpassning.\nAnvänd tydliga verb.");
+    h.reset();
+    h.apply();
+    assert.equal(h.snapshot().prompt.status, "Standardtext");
+    assert.equal(h.snapshot().prompt.id, PILOT);
+    cases++;
+
+    // Applied customization may only be discarded after an explicit switch.
+    for (const cancel of ["button", "escape", "backdrop", "confirm"]) {
+        h = harness("complete", complete);
+        await h.ready;
+        h.openEditor();
+        h.edit("Min instruktion");
+        h.apply();
+        h.changePrompt(PILOT);
+        assert.equal(h.snapshot().prompt.switchOpen, true);
+        assert.equal(h.snapshot().prompt.id, IAF);
+        assert.match(h.snapshot().prompt.switchMessage, /IAF-standard.*Kommunikatör standard/);
+        assert.equal(h.snapshot().focus, "promptSwitchCancel");
+        await h.submitNow();
+        assert.equal(h.snapshot().forms, 0);
+        if (cancel === "button") h.cancelSwitch();
+        else if (cancel === "escape") h.escape("promptSwitchDialog");
+        else if (cancel === "backdrop") h.backdrop("promptSwitchDialog");
+        else h.confirmSwitch();
+        assert.equal(h.snapshot().prompt.switchOpen, false);
+        assert.equal(h.snapshot().focus, "promptVariant");
+        await h.submit();
+        result = h.snapshot();
+        if (cancel === "confirm") {
+            assert.equal(result.prompt.id, PILOT);
+            assert.equal(result.prompt.kind, "standard");
+            assert.equal(Object.hasOwn(result.submitted[0], "editable_prompt"), false);
+        } else {
+            assert.equal(result.prompt.id, IAF);
+            assert.equal(result.prompt.kind, "custom");
+            assert.equal(result.submitted[0].editable_prompt, "Min instruktion");
+        }
+        cases++;
+    }
+
+    // Unicode code-point count, invalid draft rejection, and no truncation.
+    h = harness("complete", complete);
+    await h.ready;
+    h.openEditor();
+    for (const text of ["", " \r\n ", "x".repeat(12001), "😀".repeat(12001),
+        "<!--  eNd_LoCkEd -->", "a\x00b", "a\ud800b"]) {
+        h.edit(text);
+        assert.equal(h.snapshot().prompt.applyDisabled, true);
+        assert.equal(h.snapshot().prompt.invalid, "true");
+        assert.ok(h.snapshot().prompt.error);
+        h.apply();
+        assert.equal(h.snapshot().prompt.editorOpen, true);
+        assert.equal(h.snapshot().prompt.kind, "standard");
+        cases++;
+    }
+    h.edit("😀".repeat(12000));
+    assert.equal(h.snapshot().prompt.applyDisabled, false);
+    assert.equal(h.snapshot().prompt.invalid, "false");
+    assert.equal(h.snapshot().prompt.count.replace(/\s/g, ""), "12000/12000tecken");
+    h.apply();
+    await h.submit();
+    assert.equal(h.snapshot().submitted[0].editable_prompt, "😀".repeat(12000));
+    cases++;
+
+    // While an upload is in flight, the approved state is immutable. A safe
+    // stale rejection restores it, while success retains the one-review lock.
+    let releaseUpload;
+    const uploadWait = new Promise(resolve => {releaseUpload = resolve;});
+    h = harness("complete", complete, "complete", {upload: {wait: uploadWait, status: 400, code: "upload_prompt_stale"}});
+    await h.ready;
+    h.changePrompt(PILOT);
+    h.openEditor();
+    h.edit("Godkänd instruktion");
+    h.apply();
+    const submitting = h.submit();
+    for (let tick = 0; tick < 30 && h.snapshot().forms === 0; tick++) await Promise.resolve();
+    assert.equal(h.snapshot().forms, 1);
+    assert.equal(h.snapshot().prompt.selectDisabled, true);
+    assert.equal(h.snapshot().prompt.editDisabled, true);
+    h.changePrompt(IAF);
+    h.openEditor();
+    assert.equal(h.snapshot().prompt.id, PILOT);
+    assert.equal(h.snapshot().prompt.editorOpen, false);
+    await h.submitNow();
+    assert.equal(h.snapshot().forms, 1);
+    releaseUpload();
+    await submitting;
+    assert.equal(h.snapshot().prompt.selectDisabled, false);
+    assert.equal(h.snapshot().prompt.editDisabled, false);
+    assert.match(h.snapshot().last.message, /Ladda om sidan/);
+    h.openEditor();
+    assert.equal(h.snapshot().prompt.draft, "Godkänd instruktion");
+    h.cancelEditor();
+    h.setUpload({});
+    await h.submit();
+    assert.equal(h.snapshot().forms, 2);
+    assert.equal(h.snapshot().submitted[1].prompt_id, PILOT);
+    assert.equal(h.snapshot().submitted[1].editable_prompt, "Godkänd instruktion");
+    assert.equal(h.snapshot().prompt.selectDisabled, true);
+    h.openEditor();
+    h.changePrompt(IAF);
+    assert.equal(h.snapshot().prompt.editorOpen, false);
+    assert.equal(h.snapshot().prompt.id, PILOT);
+    await h.click();
+    assert.equal(h.snapshot().forms, 2);
+    assert.equal(h.snapshot().downloads.length, 2);
+    cases++;
+
+    // Each fresh page returns to IAF-standard; no prompt persistence.
+    h = harness("complete", complete);
+    await h.ready;
+    assert.equal(h.snapshot().prompt.id, IAF);
+    assert.equal(h.snapshot().prompt.status, "Standardtext");
+    cases++;
+    console.log(`${cases - oldCases} prompt editor regression cases passed`);
 })().catch(error => {console.error(error); process.exitCode = 1;});

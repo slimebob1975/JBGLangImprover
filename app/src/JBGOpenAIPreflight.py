@@ -16,7 +16,7 @@ FAILURES = {code: _FAILURES[code] for code in (
     "openai_model_unavailable", "openai_quota", "openai_rate_limit",
     "openai_connection", "openai_unavailable", "openai_check_failed",
     "upload_file_invalid", "upload_settings_invalid", "upload_form_invalid",
-    "upload_prompt_invalid", "upload_unavailable",
+    "upload_prompt_invalid", "upload_prompt_stale", "upload_unavailable",
 )}
 
 def classify_openai_failure(exc: Exception) -> str:

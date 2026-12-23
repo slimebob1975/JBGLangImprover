@@ -12,7 +12,7 @@
     },
     {
       "id": "kommunikator_klarsprak",
-      "label": "Klarspråk – kommunikatörens förslag",
+      "label": "Kommunikatör standard",
       "description": "Pilot med fokus på mottagarens behov, naturligt språk, tydliga samband och konsekventa begrepp.",
       "version": "1.0",
       "source": "prompt_kommunikator_klarsprak.md"

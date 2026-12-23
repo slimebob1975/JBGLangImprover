@@ -55,9 +55,46 @@ class GuiDefaultsTests(unittest.TestCase):
         self.assertIn("disabled", slider)  # Aktiveras när /config har laddats
         self.assertEqual(slider["aria-describedby"].split(), ["editLevelDescription"])
         script = (ROOT / "static" / "javascript" / "script.js").read_text(encoding="utf-8")
-        self.assertEqual(script.count('formData.append("edit_level"'), 2)
+        self.assertEqual(script.count('formData.append("edit_level"'), 1)
         self.assertIn("editLevelConfig.profiles.find", script)
-        self.assertIn('"editablePrompt", "editLevel", "temperature"', script)
+        self.assertIn('"editLevel", "temperature"', script)
+
+    def test_prompt_selector_and_native_dialogs_are_wired_without_old_textarea(self):
+        html = (ROOT / "templates" / "index.html").read_text(encoding="utf-8")
+        script = (ROOT / "static" / "javascript" / "script.js").read_text(encoding="utf-8")
+        editor = (ROOT / "static" / "javascript" / "prompt-editor.js").read_text(encoding="utf-8")
+        css = (ROOT / "static" / "styles" / "styles.css").read_text(encoding="utf-8")
+        form, after_form = html.split("</form>", 1)
+        self.assertIn('for="promptVariant"', form)
+        self.assertIn('id="promptVariant" disabled', form)
+        self.assertIn('id="editPromptButton"', form)
+        self.assertIn('type="submit" disabled', form)
+        self.assertNotIn("<textarea", form)
+        self.assertNotIn('editablePrompt', html)
+        self.assertNotIn("submit_old", script)
+        self.assertEqual(script.count('formData.append("prompt_id"'), 1)
+        self.assertIn('formData.append("expected_prompt_version"', script)
+        self.assertIn('formData.append("expected_prompt_policy_version"', script)
+        self.assertLess(html.index("/static/javascript/prompt-editor.js"), html.index("/static/javascript/script.js"))
+        for dialog_id, title_id, description_id in (
+                ("promptEditorDialog", "promptEditorTitle", "promptEditorBase"),
+                ("promptSwitchDialog", "promptSwitchTitle", "promptSwitchMessage")):
+            import re
+            start = re.search(fr'<dialog id="{dialog_id}"[^>]*>', after_form)
+            self.assertIsNotNone(start)
+            self.assertNotRegex(start.group(0), r'\bopen\b')
+            self.assertIn(f'aria-labelledby="{title_id}"', start.group(0))
+            self.assertIn(f'aria-describedby="{description_id}"', start.group(0))
+        self.assertIn('for="promptEditorText"', after_form)
+        self.assertIn(".prompt-dialog:not([open])", css)
+        self.assertIn(".prompt-dialog::backdrop", css)
+        self.assertIn("max-height: calc(100dvh - 24px)", css)
+        self.assertIn("overflow: auto;", css)
+        self.assertIn("showModal()", editor)
+        self.assertIn('addEventListener("cancel"', editor)
+        self.assertNotIn("innerHTML", editor)
+        for storage in ("localStorage", "sessionStorage", "indexedDB"):
+            self.assertNotIn(storage, editor)
 
     def test_edit_level_compact_tooltip(self):
         html = (ROOT / "templates" / "index.html").read_text(encoding="utf-8")
@@ -92,7 +129,7 @@ class GuiDefaultsTests(unittest.TestCase):
         script = (ROOT / "static" / "javascript" / "script.js").read_text(encoding="utf-8")
         self.assertIn("const restoreRejectedUpload = lockUI();\n    startProcessing();", script)
         self.assertIn("await pollForResult(job_id, original_filename);", script)
-        self.assertEqual(script.count("} finally {\n        stopProcessing();"), 2)
+        self.assertEqual(script.count("} finally {\n        stopProcessing();"), 1)
         self.assertIn("clearInterval(processingTimer)", script)
         self.assertIn('form.setAttribute("aria-busy", "true")', script)
         self.assertIn('removeAttribute("aria-busy")', script)
@@ -153,7 +190,7 @@ class GuiDefaultsTests(unittest.TestCase):
         self.assertEqual(messages, FAILURES)
         self.assertIn("Object.hasOwn(uploadRejectionMessages, code)", script)
         self.assertIn("status === response.status ? message", script)
-        self.assertIn("if (message) {\n                restoreRejectedUpload();", script)
+        self.assertIn("if (message) {\n                reviewStarted = false;\n                restoreRejectedUpload();", script)
         self.assertIn("previous.forEach(([el, disabled]) => { el.disabled = disabled; })", script)
         self.assertIn('status.textContent = message;', script)
 
