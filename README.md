@@ -880,9 +880,30 @@ deployment succeeded without an observed Node 20 warning. The maintainer
 confirmed the deployed version worked as expected. Separate exact local
 13D test counts, health/config responses, Word build and individual
 offline-retry/expiry observations were not supplied. Dev acceptance is
-closed on the available evidence; continue practical pilot testing before
-a separate production decision. See BACKLOG.md for the next cycles.
-Do not push a documentation-only cleanup to dev merely to redeploy 1.2.5.
+closed on the available evidence.
+
+**Final dev and prod acceptance (2026-12-18):** Patch 13E simplified the
+edit-level tooltip, without changing its level-specific descriptions or
+review behavior. The final dev commit is
+`8170d5d74fa0a430aa39391721ef84edf4b8519f`;
+[dev Actions run 50251325615](https://github.com/slimebob1975/JBGLangImprover/actions/runs/50251325615)
+passed build/deployment and the maintainer approved practical dev use.
+Prod was fast-forwarded from 1.1.1 to that exact commit (VERSION 1.2.5).
+[Prod Actions run 50252187734](https://github.com/slimebob1975/JBGLangImprover/actions/runs/50252187734)
+passed 636 tests, one skip (individual reason not printed) and 398
+subtests. Build archive (126 tracked files plus build_info.json),
+digest/ZIP verification, managed-identity login and OneDeploy to prod
+succeeded; no observed Node 20 warning. The maintainer confirmed prod
+worked as expected. Separate health/config responses, Word build and
+individual manual feature observations were not supplied. Version 1.2.5
+is accepted in both environments.
+
+See BACKLOG.md for the revised plan for selectable local prompts in
+patch 14A–E. Multiple built-in instructions, named saved instructions
+and the modal editor are planned, **not yet available in 1.2.5**.
+Existing local/global review and prompt editing behavior remains as
+described above. Future dev releases and prod promotion are separate
+decisions.
 
 ---
 

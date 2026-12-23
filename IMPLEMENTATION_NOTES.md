@@ -1421,3 +1421,66 @@ global error comment; preserve the comment whenever proof is missing.
 No runtime implementation, new dependency, workflow, prompt, VERSION or
 production change in this planning patch. Use a separate feature branch
 to avoid inadvertently redeploying dev while 1.2.5 is under evaluation.
+
+## Patch 13E and production acceptance of 1.2.5 (2026-12-18)
+
+The compact edit-level tooltip patch removed two common paragraphs and
+their obsolete CSS/ARIA references and adjusted the GUI regression,
+retaining the dynamic level-specific description and all review logic.
+The maintainer confirmed local tests and GUI success. Final dev merge:
+`8170d5d74fa0a430aa39391721ef84edf4b8519f` (VERSION 1.2.5).
+[Actions run 50251325615](https://github.com/slimebob1975/JBGLangImprover/actions/runs/50251325615)
+successfully built and deployed dev; maintainer reported positive practical
+results. Prod was fast-forwarded from 1.1.1 (`7d5ab9e`) to the exact
+same tested commit.
+
+[Prod Actions run 50252187734](https://github.com/slimebob1975/JBGLangImprover/actions/runs/50252187734)
+passed build and deployment. The Linux runner reported 636 tests passed,
+one skipped (individual reason not printed), and 398 subtests passed.
+Packaged 126 tracked files plus fresh build_info.json, verified digest
+and ZIP, completed managed-identity Azure Login v3.1.0 and OneDeploy to
+the prod slot. No observed Node 20 deprecation warning. The maintainer
+confirmed the deployed production service worked as expected. Separate
+health/config responses, exact Word build and individual repeat-download
+or other manual feature-specific observations were not supplied.
+Dev and prod are identical at 1.2.5; release acceptance is closed.
+No additional production operation is part of the next planning patch.
+
+## Patch 14-Plan.1 – Prioritize selectable local prompt instructions (2026-12-23)
+
+Source: the supplied dev ZIP and GitHub dev both represent commit
+`8170d5d74fa0a430aa39391721ef84edf4b8519f`. The two communicator documents
+"Grundprompt för klarspråk" (187508, three pages) and "Grundprompt för
+format och textleverans" (187510, one page) motivated the maintainer's
+approved revised scope. The comparison with JBGtranscription dev 1.3.0
+covered the policy catalog, backend resolution/validation and modal
+editor (README, policy/prompt_policy.json, src/JBGPromptPolicy.py,
+main.py, static/index.html and static/javascript/script.js).
+
+The previous backlog plan is superseded, not erased: new 14A–E covers
+common locked policy, selectable IAF-standard and communicator pilot,
+compact editor, named browser-local save/import/export, and verification/
+release (candidate 1.2.6). Former patch 14 (G3.3b) moves to 15, former
+15 (content controls) to 16, and remaining former 16 usability to 17.
+The historical numbering above refers to the original 14-Plan.
+
+In the 1.2.5 code, load_prompt_parts in app/main.py reads the locked
+role/JSON contract around the editable policy in policy/prompt_policy.md.
+The latter still contains protected-name/title/reference/template and
+fixed terminology instructions; previous tests pinned that placement.
+The level instruction and model assessment are added later in the
+pipeline. Patch 14A must isolate common rules without weakening the
+code-level validation/guard/planner/renderer contracts or implying that
+a locked model instruction guarantees correctness. Preserve IAF-standard
+as the default, with no deliberate change of its editorial preferences;
+record and compare any prompt assembly differences after extracting the
+shared rules. Keep global review fixed. Use the language PDF as a
+separate pilot after adapting generation-oriented language to anchored
+local edits; only compatible parts of the format PDF inform locked
+delivery rules, never remove existing Word formatting or motivations.
+The full approved implementation/test plan is in BACKLOG.md.
+
+14-Plan.1 changes BACKLOG.md, README.md and IMPLEMENTATION_NOTES.md only.
+No source, policy, GUI, tests, dependencies, workflows or VERSION changes.
+Use the prompt-variants feature branch for implementation; no automatic
+merge, deployment or prod promotion.

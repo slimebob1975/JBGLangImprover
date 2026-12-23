@@ -2,32 +2,205 @@
 
 ## Release status and next development cycles (priority order)
 
-Version 1.2.5 is the latest accepted dev release (2026-12-17,
-`fb6e593298074fd4617ac354db51eda4956e2a87`,
-[Actions run 50072521538](https://github.com/slimebob1975/JBGLangImprover/actions/runs/50072521538)).
-Patch 13A–D delivered full-download integrity, fixed 24-hour result retention
-and repeated downloads from the current page. Linux CI, packaging, digest
-verification and Azure dev deployment passed; the maintainer confirmed the
-deployed service worked as expected. Keep 1.2.5 in dev for further practical
-evaluation before separately deciding on production promotion. No prod
-change is authorized.
+Version 1.2.5 is the latest accepted dev **and prod** release.
+The original 13D release was verified on 2026-12-17 at `fb6e593`
+([dev Actions run 50072521538](https://github.com/slimebob1975/JBGLangImprover/actions/runs/50072521538)).
+After the 14-Plan documentation update and 13E compact edit-level tooltip,
+dev and prod were aligned on 2026-12-18 at
+`8170d5d74fa0a430aa39391721ef84edf4b8519f`.
+[Dev run 50251325615](https://github.com/slimebob1975/JBGLangImprover/actions/runs/50251325615)
+and [prod run 50252187734](https://github.com/slimebob1975/JBGLangImprover/actions/runs/50252187734)
+both completed build and deployment successfully. The prod Linux gate
+reported 636 passed, one skipped, and 398 subtests passed. The maintainer
+confirmed practical success in both deployments. Patch 13 is closed;
+see its history and IMPLEMENTATION_NOTES.md. No further prod change is
+authorized by this planning patch.
 
-### Next cycles — proposed scope, in priority order
+### Next cycles — revised scope and priority (2026-12-23)
 
-The following plan is a documentation-only change; VERSION remains 1.2.5.
-Keep the plan and subsequent work on `feature/review-coordination` until
-the next approved dev release. A push to dev triggers the deployment workflow
-even for documentation-only changes; do not redeploy solely for backlog cleanup.
+The maintainer approved prioritizing selectable, editable local prompt
+instructions after receiving two new klarspråk documents from the
+organization's communicator. The earlier prompt-related portion of
+patch 16 is brought forward as the new patch 14A–E. The unstarted
+cross-layer duplicate-comment cycle (former 14A–D) becomes 15A–D,
+the Word content-control cycle (former 15) becomes 16, and remaining GUI
+usability (former 16) becomes 17. Historical 14-Plan records retain their
+original numbering; the plan below supersedes them.
 
-**Patch 14 — Coordinate local corrections and global findings (G3.3b).**
+**This is a documentation-only planning patch (14-Plan.1).** VERSION stays
+1.2.5; current local/global policies, GUI, backend, tests and workflows
+are unchanged. Prepare the implementation on `feature/prompt-variants`
+from current dev; keep it separate from production until the next dev
+release is approved. A dev push triggers deployment even for docs-only
+changes; merge the plan separately only if the maintainer chooses to.
 
-- [ ] **14A – Investigate and reproduce.** Use frozen local proposals and
+**Patch 14 — Selectable, editable local review instructions (candidate release 1.2.6).**
+
+The user workflow follows Transkriberingshjälpen (JBGtranscription dev 1.3.0):
+a dropdown of centrally maintained templates, a modal prompt editor,
+reset to the selected standard, named browser-local instructions, and
+explicit import/export. Reuse the interaction and validation principles,
+not the audio/transcription pipeline or a shared storage namespace.
+Relevant sister-service sources:
+[policy/prompt_policy.json](https://github.com/slimebob1975/JBGtranscription/blob/dev/policy/prompt_policy.json),
+[src/JBGPromptPolicy.py](https://github.com/slimebob1975/JBGtranscription/blob/dev/src/JBGPromptPolicy.py),
+[main.py](https://github.com/slimebob1975/JBGtranscription/blob/dev/main.py),
+[static/index.html](https://github.com/slimebob1975/JBGtranscription/blob/dev/static/index.html)
+and [static/javascript/script.js](https://github.com/slimebob1975/JBGtranscription/blob/dev/static/javascript/script.js).
+
+- [ ] **14A – Isolate common non-editable policy and preserve the baseline.**
+  Inventory the actual prompt assembly in `app/main.py`,
+  `policy/prompt_policy.md`, `JBGEditLevel.py` and the model assessment
+  suffix. The current policy has locked role/input/output sections, but
+  protected names, titles, legal references and templates are still
+  described in the editable default (and the current tests assert that
+  layout). Move these invariants and meaning/precision requirements into
+  server-owned common instructions, not merely a hidden/disabled browser
+  field. Keep obligatory IAF terminology (including protected exceptions)
+  common, preserve local scope, JSON/schema, exact anchors, motivations,
+  no gratuitous rewrites, and the level/assessment contract. Adopt only
+  the compatible format/delivery invariants below as common rules.
+  Keep the current editable IAF wording as far as possible; do not
+  duplicate moved rules unnecessarily. Record the old assembled prompt,
+  the intentionally changed placement/wording, and frozen technical
+  baselines; update tests that deliberately encoded the prior layout.
+  All review paths (including old clients/no level, CLI where applicable)
+  must retain existing deterministic validation, quality guards, planning,
+  safe render/fallback and Word integrity. Locked instructions guide the
+  model, but cannot guarantee semantic equivalence or prevent all prompt
+  conflicts; code safeguards remain authoritative and unchanged. No
+  weakening guards or adding a separate model call. No global prompt,
+  category, or rendering change.
+- [ ] **14B – Server-owned catalog and two built-in defaults.** Establish
+  a single source of truth for stable ids, Swedish labels/descriptions,
+  versions, exactly one default, and editable texts (e.g. a manifest with
+  Markdown texts). `iaf_standard` (**IAF-standard**) is the default,
+  based on today's editable text after moving common rules in 14A.
+  A second built-in, provisionally `kommunikator_klarsprak` (**Klarspråk –
+  kommunikatörens förslag**), is a pilot based on the 3-page source
+  "Grundprompt för klarspråk" (187508). Adapt it to existing review
+  semantics; the companion 1-page "Grundprompt för format och textleverans"
+  (187510) informs shared delivery rules, not a third variant. Do not
+  change IAF-standard's editorial inriktning to match the pilot.
+  Expose only editable catalog texts/metadata through a server route such
+  as GET /review_prompts (retain /get_editable_prompt/ for compatibility).
+  At upload validate selected stable id and optional override, resolve
+  the exact default or edited text on the server, assemble common locked
+  policy and effective edit level before the existing metadata preflight
+  and before job/runtime data creation. Unknown explicit ids, malformed
+  catalog, forbidden markers, invalid/oversized overrides fail closed
+  with safe messages; do not silently substitute a different variant or
+  truncate text. Missing selection defaults to IAF-standard in the new
+  contract; an omitted/empty override means the chosen server default,
+  not an empty instruction. Preserve legacy non-empty `editable_prompt`
+  requests as IAF-based overrides; explicitly test and document legacy
+  missing/blank behavior and CLI compatibility rather than silently
+  changing them. Agree and test bounded text lengths (e.g. 20,000
+  characters like the sister service, with server-authoritative checks)
+  and ensure a longer prompt fits the existing chunk/input budget.
+  Record known built-in id/version, customized status relative to the
+  selected default and policy/app version in run summary and "Om
+  klarspråkningen"; never include raw custom prompt, an untrusted
+  custom name, API key or document text in ordinary logs. Capture
+  intended effective instruction at submission, not later browser edits.
+- [ ] **14C – Compact GUI and modal editor.** Replace the always-visible
+  textarea with a labeled local-review dropdown and a "Redigera
+  promptinstruktioner" link/button. Start each fresh page with IAF-standard
+  selected (saved named instructions remain available). Display the
+  selected variant and distinguish unmodified standard from edited
+  text; show what variant the draft is based on. Editing a draft does
+  not modify the central policy. "Klar" applies, "Avbryt", Escape and
+  backdrop dismissal retain the last applied selection/text. "Återgå
+  till standardtexten" restores the selected built-in default within the
+  draft, not a different variant; warn/confirm before discarding applied
+  or unsaved edits when switching templates. Block upload until a valid
+  catalog/selection is loaded; reject invalid/empty custom edits, show
+  safe reload/recovery instructions instead of silently choosing a
+  different default. Use accessible native dialog and focus/keyboard
+  behavior including embedded iframe layout, existing styling, responsive
+  long-text scrolling. Integrate with upload lock, safe preflight rejection
+  restore, one-review-per-page, failure-only popup and repeat-download
+  behavior; no changing applied prompts during/after a started review.
+  Preserve the 1–100 slider and separate global-review control.
+- [ ] **14D – Named saved instructions and versioned import/export.** Permit
+  explicit save-as, select, update with confirmation, delete and reset in
+  the editor. Each personal saved instruction stores its validated text,
+  display name and originating built-in id/version where relevant.
+  Use a Klarspråkshjälpen-specific localStorage key; no server account store,
+  sync, document/job data, API-key expansion or automatic persistence of
+  case-specific drafts. Warn that saved instructions are visible to
+  users of the same browser and exported files contain plaintext; don't
+  store document or confidential case content. Limit count, name length,
+  prompt length and import file size (sister-service precedent: 20
+  instructions, 60-character names, 20,000-character texts). Keep
+  server-owned presets/locked rules outside the exported file, with
+  distinct service/format and schema version. Validate the whole import
+  before writing, including ids/versions, names, duplicates, size,
+  malformed or wrong-service files and conflict/capacity handling;
+  never silently replace or apply imported text. Only an explicit "Klar"
+  applies a chosen draft. Handle disabled/corrupt/quota-limited storage,
+  asynchronous import cancellation and safely render names/text as data.
+- [ ] **14E – Verification, documentation and release.** Full local pytest,
+  dependency-free GUI regressions (selection, editor apply/cancel/reset,
+  save/delete, conflicting imports, failure recovery, locks and storage)
+  and actual dev CI/deployment. Use frozen inputs and mock model responses
+  to prove server composition, exact source guards, proposed/actual
+  rendering, both Word output modes and unchanged global policy across
+  built-in/custom/legacy requests and all five editing-level bands,
+  including boundary/exact-value cases. Separately compare old IAF baseline,
+  IAF-standard and pilot on 3–5 varied non-sensitive real documents
+  (same model, levels, settings; repeat live model comparisons because
+  output is stochastic). Review meaning/precision, protected terms,
+  useful/missed/incorrect changes, output formatting and motivations,
+  coverage, cost/latency/chunking; no quota or measured-quality claim
+  from deterministic tests. Keep IAF-standard as default unless separately
+  approved. Record exact observed results and limits; update README,
+  IMPLEMENTATION_NOTES, BACKLOG and VERSION (candidate 1.2.6) only when
+  accepted; verify health/config, version, GUI and actual Word documents
+  in dev before closure. Prod promotion is a separate decision.
+
+**Adaptation decisions for the two communicator documents (approved direction,
+final wording to be reviewed in 14A–B).**
+
+- The language document emphasizes recipients' needs, natural varied sentence
+  length, cohesion, active verbs, supported explanations of specialist
+  terms/abbreviations, precise and consistent concepts, audience-adapted
+  address and explicit quality review. This can differ from IAF-standard's
+  general preference for avoiding direct address and using "vi", as well
+  as its broad abbreviation expansion and other stylistic preferences.
+  Do not invent meanings, facts or terminology; retain binding IAF and
+  legal/semantic safeguards in the common layer.
+- Both prompts were written for text generation; adapt to proposing precise
+  anchored local corrections in an existing DOCX. Do not move/restructure
+  paragraphs or sections, introduce unsupported explanations, force
+  stylistic rewrites, or turn the response into a fresh continuous text.
+  The slider controls the threshold/extent of useful local interventions,
+  not the number of suggestions. Preserve "old"/"new"/"motivation",
+  associated ids and JSON-only output (including assessment contract).
+- Format document: preserve existing Word styles, headings, lists,
+  emphasis, typography, line breaks and layout unless an already
+  supported safe text correction requires the change; no automatic
+  conversion of heading styles, new visual emphasis, decorative symbols,
+  Markdown/formatted-text wrappers, arbitrary blank lines or structural
+  reformatting. The request to omit introductory/concluding commentary
+  applies to extraneous model prose, not required motivations or global
+  findings. Do not remove existing emphasis, symbols or lists to enforce
+  the format document.
+- Document-level disposition, heading hierarchy and repetitions belong
+  to global review. Leave `global_prompt_policy.md` and its comment-only
+  categories, checkbox/default and failure contract unchanged in 14.
+  Evaluate optional global policy variants later only with concrete
+  need and separate approval.
+
+**Patch 15 — Coordinate local corrections and global findings (G3.3b).**
+
+- [ ] **15A – Investigate and reproduce.** Use frozen local proposals and
   global findings (test run bd418a41 if the matching artifacts are available,
   otherwise a representative synthetic DOCX). Trace validation, planning,
   actual render outcomes, comment anchoring and diagnostics in both result
   modes. Establish deterministic positive and negative baselines without
   model calls or production changes.
-- [ ] **14B – Conservative cross-layer deduplication.** Suppress a global
+- [ ] **15B – Conservative cross-layer deduplication.** Suppress a global
   spelling/wording `error` only when the exact, uniquely resolved erroneous
   source span in the same element is demonstrably corrected in the actual
   rendered local result. An accepted or planned proposal, overlapping span,
@@ -37,7 +210,7 @@ even for documentation-only changes; do not redeploy solely for backlog cleanup.
   evidence. Keep independent and document-level findings; do not weaken
   anchors, quality guards, legal-reference protection or Word integrity.
   No additional model call or change to editing-level policy.
-- [ ] **14C – Regression and practical review.** Cover successfully applied,
+- [ ] **15C – Regression and practical review.** Cover successfully applied,
   rejected, planning-skipped, render-failed and ambiguous local changes;
   partial/independent changes, multiple equal quotes in one or different
   elements, both result modes, and genuine unrelated global findings. Check
@@ -45,13 +218,13 @@ even for documentation-only changes; do not redeploy solely for backlog cleanup.
   suppression with stable reason `already_fixed_locally` in global findings
   diagnostics, without expanding ordinary logs. Confirm improvements and
   retained safety-net comments in Word with a non-sensitive test document.
-- [ ] **14D – Release documentation and version.** Decide release scope
-  based on 14A–C evidence, update documentation and VERSION (candidate
-  1.2.6), run full local tests and verify actual dev CI/deployment, health,
+- [ ] **15D – Release documentation and version.** Decide release scope
+  based on 15A–C evidence, update documentation and VERSION (decide
+  the next release number at that point), run full local tests and verify actual dev CI/deployment, health,
   version, GUI and Word before closing. Prod is a separate decision.
   If safe proof cannot be established, retain comments rather than guess.
 
-**Patch 15 — Word content controls and template boundaries.**
+**Patch 16 — Word content controls and template boundaries.**
 
 - [ ] Inventory real template examples and synthetic body/nested content
   controls (`w:sdt`), distinguishing editable authored content from generated,
@@ -68,28 +241,28 @@ even for documentation-only changes; do not redeploy solely for backlog cleanup.
   split implementation and release patches after the inventory. See Known
   issues and the template-elements item.
 
-**Patch 16 — Targeted GUI usability (after 14–15).**
+**Patch 17 — Remaining targeted GUI usability (after 14–16).**
 
 - [ ] Remember explicitly chosen non-sensitive preferences, validating them
   against current configuration; preserve security defaults. No expansion
   of API-key or document persistence.
 - [ ] Improve selected-document information and early empty/size/type checks;
   server validation remains authoritative.
-- [ ] Decide the workflow for named prompt instructions before versioned
-  import/export. Keep locked policy separate; validate schema, size and
-  conflicts, no silent replacement or application, no sensitive settings.
+- Review remaining GUI scope after 14D; named instructions and versioned
+  import/export have moved to that earlier cycle.
 - [ ] Add targeted GUI regressions and practical evaluation before release.
   Reassess scope after pilot feedback rather than porting sister-service
   functionality indiscriminately.
 
-**Parallel pilot and production decision.** Use 3–5 varied, non-sensitive
+**Parallel pilot and future production decisions.** Use 3–5 varied, non-sensitive
 real-world reports (including tables/footnotes where relevant). Record useful
 and incorrect suggestions, preservation of meaning and document structure,
 missed clear errors, redundant/global comments, user acceptance, runtime
 and model cost. The 85–90% linguistic usefulness target remains aspirational,
 not a measured quality score. Frozen replay isolates deterministic technical
-changes; repeat live model comparisons because outputs vary. Keep 1.2.5
-under dev evaluation; promote only after the maintainer explicitly approves.
+changes; repeat live model comparisons because outputs vary. Version 1.2.5
+is already accepted in both dev and prod; future versions are promoted
+only after the maintainer explicitly approves.
 Defer G3.4 direct global changes, map-reduce, new global categories,
 multi-language support and speculative guard/calibration work until justified
 by concrete pilot results.
@@ -406,18 +579,34 @@ Sister-service references: [model/key preflight (16 Dec)](https://github.com/sli
   expected. Individual health/config responses, exact Word build, and
   separate offline retry/expiry observations were not provided. Preserve
   these distinctions; do not invent checklist outcomes. Feature branch may
-  be retired after maintainer review; prod remains unchanged.
+  be retired after maintainer review; prod was unchanged at this stage.
+- [x] **13E – Compact edit-level tooltip.** Removed the two identical
+  explanatory paragraphs from the tooltip for all five levels, updated
+  aria-describedby and the GUI regression, kept the dynamic profile
+  description, slider semantics and guards unchanged. Maintainer
+  approved local pytest/GUI and deployed dev. Merged at `8170d5d`;
+  [dev Actions run 50251325615](https://github.com/slimebob1975/JBGLangImprover/actions/runs/50251325615)
+  passed build and deployment.
+- [x] **Production promotion and acceptance (2026-12-18).** Fast-forwarded
+  prod from 1.1.1 (`7d5ab9e`) to the identical tested dev commit
+  `8170d5d74fa0a430aa39391721ef84edf4b8519f` (VERSION 1.2.5).
+  [Prod Actions run 50252187734](https://github.com/slimebob1975/JBGLangImprover/actions/runs/50252187734):
+  636 passed, one skipped (individual reason not printed), 398 subtests
+  passed. Packaged 126 tracked files plus build_info.json, verified ZIP
+  digest, Azure managed-identity login and OneDeploy to prod. No observed
+  Node 20 deprecation warning. The maintainer reported build/deploy and
+  practical prod success. Individual health/config responses, exact Word
+  build and separate feature-specific practical observations were not
+  reported; do not infer them. Release 1.2.5 closed in both environments.
 
-### GUI candidates from the sister service (patch 16 planning detail; scope provisional)
+### Remaining GUI candidates from the sister service (patch 17; scope provisional)
 
 - [ ] Remember non-sensitive user preferences, e.g. model, edit level and output choices,
   validated against the current configuration; do not expand persistence of API keys or
   document contents. Keep security/privacy defaults explicit. Add client-side regression
   coverage where new behavior warrants it.
-- [ ] Versioned import/export of named saved prompt instructions, after deciding the
-  user/workgroup workflow. Validate schemas, lengths and conflicts; never silently replace or
-  apply imported instructions or include keys, documents or other sensitive settings.
-  Distinguish named instructions from locked service policy.
+- Named saved prompt instructions and versioned import/export have moved
+  forward to patch 14D; see that cycle for the agreed contract.
 - [ ] Clearer selected-document information and early empty/size/type validation with
   server-side validation remaining authoritative. Consider small GUI regression tests specific
   to Klarspråkshjälpen (not the sister service's audio/presentation tests).
@@ -526,7 +715,7 @@ and honest partial/failure reporting under the patch 10 runtime contract.
   - First version: one call for documents up to about 60 000 tokens; longer documents are split at top-level headings and analyzed part by part
 - [ ] G3.2b Map-reduce for very long documents, so repetitions across parts are found (per-part digests, then a whole-document pass)
 - [X] G3.3 Validate findings: all `element_ids` exist, `quote` matches the source text, categories are known; deduplication within the global layer. Cross-layer deduplication remains separate (G3.3b).
-- [ ] G3.3b Cross-layer duplicate comments (patch 14). Test run bd418a41 had two "Troligt fel" spelling comments even though the same paragraphs received local corrections ("Störst", "omorganisation"). Preserve the safety-net comment unless the exact relevant local correction demonstrably rendered in the same element; acceptance/planning alone is insufficient. See patch 14A–D for scope, evidence, diagnostics and negative cases. Do not generalize to repetition or semantic/document-level findings without separate evidence and approval.
+- [ ] G3.3b Cross-layer duplicate comments (patch 15). Test run bd418a41 had two "Troligt fel" spelling comments even though the same paragraphs received local corrections ("Störst", "omorganisation"). Preserve the safety-net comment unless the exact relevant local correction demonstrably rendered in the same element; acceptance/planning alone is insufficient. See patch 15A–D for scope, evidence, diagnostics and negative cases. Do not generalize to repetition or semantic/document-level findings without separate evidence and approval.
 - [ ] G3.4 Findings that contain a safe single-element `old`/`new` are converted to `SuggestedChange` (tagged `origin=global`) and go through the existing filter/planner/renderer
 - [X] G3.5 Save `<job>_global_findings.json` next to the other diagnostic files
 
